@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, RETRY_AFTER,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -39,8 +40,11 @@ const STRICT_CSP: &str = "default-src 'self'; \
     connect-src 'self' ws: wss: https://accounts.google.com; \
     frame-src https://accounts.google.com; \
     img-src 'self' data: https://lh3.googleusercontent.com; \
-    media-src 'self'; \
+    media-src 'self' mediastream: blob:; \
     frame-ancestors 'none'";
+
+/// Explicit Permissions-Policy allowing same-origin opt-in microphone capture for Table Voice Chat.
+const PERMISSIONS_POLICY: &str = "microphone=(self)";
 
 /// Plain-text bilingual privacy policy served at `GET /privacy` (required for Google OAuth).
 const PRIVACY_POLICY: &str = "\
@@ -254,6 +258,10 @@ pub fn build_router(state: AppState) -> Router {
         .layer(SetResponseHeaderLayer::overriding(
             CONTENT_SECURITY_POLICY,
             csp_header,
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(PERMISSIONS_POLICY),
         ))
         .layer(SetResponseHeaderLayer::overriding(
             X_CONTENT_TYPE_OPTIONS,

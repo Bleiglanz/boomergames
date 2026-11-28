@@ -162,12 +162,15 @@ export class VoiceManager {
     }
 
     this.errorText = null;
+    // Prepare/unlock remote playback & AudioContext synchronously inside the tap gesture
+    // so iPadOS/Android browsers never block incoming peer audio once WebRTC connects.
+    this.unlockPlaybackInGesture();
     try {
       await this.ensureLocalMic();
       this.session.setVoice(true);
-    } catch {
+    } catch (err) {
       this.teardownAll();
-      this.errorText = "Microphone access denied or unavailable.";
+      this.errorText = formatMicError(err);
     }
     this.notify();
   }
@@ -261,20 +264,46 @@ export class VoiceManager {
     if (this.localStream !== null) {
       return this.localStream;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-      video: false,
-    });
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      if (name === "OverconstrainedError" || name === "TypeError") {
+        // Fallback for older mobile/tablet browsers that reject detailed audio constraints.
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } else {
+        throw err;
+      }
+    }
     for (const track of stream.getAudioTracks()) {
       track.enabled = !this.micMuted;
     }
     this.localStream = stream;
     this.attachLocalMeter(stream);
     return stream;
+  }
+
+  private unlockPlaybackInGesture(): void {
+    const ctx = this.ensureAudioCtx();
+    if (ctx !== null && ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    if (this.remoteAudio === null) {
+      const audio = document.createElement("audio");
+      audio.autoplay = true;
+      audio.setAttribute("playsinline", "");
+      audio.muted = this.masterMuted;
+      audio.volume = this.masterVolume;
+      this.remoteAudio = audio;
+    }
   }
 
   private async fetchIceConfig(): Promise<RTCConfiguration> {
@@ -426,8 +455,9 @@ export class VoiceManager {
 
   private attachRemoteStream(stream: MediaStream): void {
     if (this.remoteAudio === null) {
-      const audio = new Audio();
+      const audio = document.createElement("audio");
       audio.autoplay = true;
+      audio.setAttribute("playsinline", "");
       audio.muted = this.masterMuted;
       audio.volume = this.masterVolume;
       this.remoteAudio = audio;
@@ -437,6 +467,9 @@ export class VoiceManager {
 
     const ctx = this.ensureAudioCtx();
     if (ctx !== null) {
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
       try {
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
@@ -558,4 +591,23 @@ export class VoiceManager {
       fn();
     }
   }
+}
+
+function formatMicError(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Mic blocked (NotAllowedError) — check browser/OS mic permissions & close floating screen overlays.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "No microphone found on this device (NotFoundError).";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Microphone is busy in another app (NotReadableError).";
+  }
+  if (name === "SecurityError") {
+    return "Microphone requires HTTPS in a full browser (not an in-app browser).";
+  }
+  return name !== ""
+    ? `Microphone unavailable (${name}).`
+    : "Microphone access denied or unavailable.";
 }

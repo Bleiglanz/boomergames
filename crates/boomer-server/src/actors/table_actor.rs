@@ -1477,7 +1477,25 @@ impl TableActor {
                 info
             }
             (ActiveGame::Pool(m), BotDecision::PoolShot(shot)) => {
-                let Ok((pre_balls, applied, post_state)) = m.shoot(active_idx, shot) else {
+                let res = m.shoot(active_idx, shot).or_else(|_| {
+                    let mut fallback = shot;
+                    fallback.cue_pos = None;
+                    m.shoot(active_idx, fallback).or_else(|_| {
+                        m.shoot(
+                            active_idx,
+                            PoolShotDto {
+                                turn,
+                                angle: 0.0,
+                                power: 0.45,
+                                spin_x: 0.0,
+                                spin_y: 0.0,
+                                cue_pos: None,
+                                called_pocket: Some(0),
+                            },
+                        )
+                    })
+                });
+                let Ok((pre_balls, applied, post_state)) = res else {
                     return;
                 };
                 let info = m.finish_info();

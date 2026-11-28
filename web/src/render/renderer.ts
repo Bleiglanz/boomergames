@@ -77,6 +77,7 @@ export class StageRenderer {
   private readonly onPointerDownBound: (ev: PointerEvent) => void;
   private readonly onPointerMoveBound: (ev: PointerEvent) => void;
   private readonly onPointerUpBound: (ev: PointerEvent) => void;
+  private readonly onPointerCancelBound: (ev: PointerEvent) => void;
   private readonly onWheelBound: (ev: WheelEvent) => void;
   private readonly onContextMenuBound: (ev: MouseEvent) => void;
   private readonly onKeyDownBound: (ev: KeyboardEvent) => void;
@@ -255,6 +256,30 @@ export class StageRenderer {
       }
     };
 
+    this.onPointerCancelBound = (ev: PointerEvent): void => {
+      if (ev.pointerType === "touch") {
+        this.activeTouches.delete(ev.pointerId);
+        if (this.activeTouches.size < 2) {
+          this.lastPinchDist = null;
+          this.lastPinchCenter = null;
+        }
+      }
+      if (this.canvas.hasPointerCapture(ev.pointerId)) {
+        this.canvas.releasePointerCapture(ev.pointerId);
+      }
+      if (this.orbitPointerId === ev.pointerId) {
+        this.orbitPointerId = null;
+        return;
+      }
+      if (this.activeGame === "checkers") {
+        this.checkersScene.cancelDrag();
+      } else if (this.activeGame === "chess") {
+        this.chessScene.cancelDrag();
+      } else if (this.activeGame === "pool") {
+        this.poolScene.cancelSlingshot();
+      }
+    };
+
     this.onWheelBound = (ev: WheelEvent): void => {
       if (!this.gameFullscreen || this.activeGame === null) {
         return;
@@ -283,7 +308,7 @@ export class StageRenderer {
     this.canvas.addEventListener("pointerdown", this.onPointerDownBound);
     this.canvas.addEventListener("pointermove", this.onPointerMoveBound);
     this.canvas.addEventListener("pointerup", this.onPointerUpBound);
-    this.canvas.addEventListener("pointercancel", this.onPointerUpBound);
+    this.canvas.addEventListener("pointercancel", this.onPointerCancelBound);
     this.canvas.addEventListener("wheel", this.onWheelBound, { passive: false });
     this.canvas.addEventListener("keydown", this.onKeyDownBound);
 
@@ -414,7 +439,7 @@ export class StageRenderer {
     this.canvas.removeEventListener("pointerdown", this.onPointerDownBound);
     this.canvas.removeEventListener("pointermove", this.onPointerMoveBound);
     this.canvas.removeEventListener("pointerup", this.onPointerUpBound);
-    this.canvas.removeEventListener("pointercancel", this.onPointerUpBound);
+    this.canvas.removeEventListener("pointercancel", this.onPointerCancelBound);
     this.canvas.removeEventListener("wheel", this.onWheelBound);
     this.canvas.removeEventListener("keydown", this.onKeyDownBound);
     this.renderer.dispose();

@@ -443,6 +443,25 @@ export class PoolScene {
       this.cueWorldY = cueBall.y;
     }
 
+    // Clear stale local pointer-drag states whenever aiming/ball-in-hand is no longer active.
+    if (
+      view.animating ||
+      view.state.outcome !== null ||
+      view.state.botThinking ||
+      view.aimPreview === null
+    ) {
+      this.draggingCueBall = false;
+      this.slingshotActive = false;
+      this.slingshotEngaged = false;
+      this.slingshotReadyToFire = false;
+      this.slingshotAnchorRing.visible = false;
+      this.slingshotBandBorder.visible = false;
+      this.slingshotBandFill.visible = false;
+      this.slingshotHandleDot.visible = false;
+    } else if (!view.state.ballInHand) {
+      this.draggingCueBall = false;
+    }
+
     // Ball-in-hand drag preview
     if (view.cuePreview !== null && !view.animating) {
       this.cuePreviewMesh.visible = true;
@@ -742,6 +761,10 @@ export class PoolScene {
   }
 
   public cancelSlingshot(): void {
+    if (this.draggingCueBall) {
+      this.draggingCueBall = false;
+      this.callbacks.onCancelCuePreview();
+    }
     this.slingshotActive = false;
     this.slingshotEngaged = false;
     this.slingshotReadyToFire = false;

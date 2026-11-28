@@ -783,10 +783,15 @@ impl PoolGame {
             }
         }
         if !found {
-            'outer: for ix in 2..12 {
-                for iy in 2..10 {
+            let max_ix = if matches!(placement, CuePlacement::BehindHeadString) {
+                12
+            } else {
+                49
+            };
+            'outer: for ix in 2..max_ix {
+                for iy in 1..24 {
                     let x = f64::from(ix) * 0.05;
-                    let y = f64::from(iy) * 0.11;
+                    let y = f64::from(iy) * 0.05;
                     let p = Vec2::new(x, y);
                     if self.is_valid_cue_placement(p) {
                         chosen = p;

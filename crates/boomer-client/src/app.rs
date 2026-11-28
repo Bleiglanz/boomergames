@@ -6,9 +6,9 @@ use boomer_domain::pool::constants::{
 };
 use boomer_domain::pool::{compute_aim_preview, simulate_shot};
 use boomer_protocol::{
-    CheckersSettingsDto, CheckersStateDto, ChessColorDto, ChessSettingsDto, ChessStateDto,
-    ClientMessage, ErrorCode, GameKindDto, LocalModeDto, PROTOCOL_VERSION, PoolSettingsDto,
-    PoolShotDto, PoolStateDto, SeatDto, ServerMessage, SessionKindDto,
+    CheckersClockModeDto, CheckersSettingsDto, CheckersStateDto, ChessColorDto, ChessSettingsDto,
+    ChessStateDto, ClientMessage, ErrorCode, GameKindDto, LocalModeDto, PROTOCOL_VERSION,
+    PoolSettingsDto, PoolShotDto, PoolStateDto, SeatDto, ServerMessage, SessionKindDto,
 };
 use serde::{Deserialize, Serialize};
 
@@ -336,6 +336,8 @@ pub struct ClientApp<T: GameTransport> {
     pool_cue_preview: Option<PoolCuePreviewView>,
     sound_cues: Vec<SoundCue>,
     last_warn_second: Option<u32>,
+    remote_clock_accum_ms: u32,
+    remote_paused: bool,
     dirty: bool,
 }
 
@@ -386,6 +388,8 @@ impl<T: GameTransport> ClientApp<T> {
             pool_cue_preview: None,
             sound_cues: Vec::new(),
             last_warn_second: None,
+            remote_clock_accum_ms: 0,
+            remote_paused: false,
             dirty: true,
         };
         app.drain_transport();
@@ -395,10 +399,13 @@ impl<T: GameTransport> ClientApp<T> {
     /// Enters an authoritative remote multiplayer game shell for `game` and `role`.
     pub fn enter_remote_game(&mut self, game: GameKindDto, role: RemoteRole) {
         self.reset_transient_ui();
+        self.pool_anim = PoolAnimationBuffer::new_preview_rack();
         self.checkers_state = None;
         self.chess_state = None;
         self.pool_state = None;
         self.pending_pool_state = None;
+        self.remote_clock_accum_ms = 0;
+        self.remote_paused = false;
         self.checkers_flipped = matches!(role, RemoteRole::Seat2);
         self.chess_flipped = matches!(role, RemoteRole::Seat2);
         self.view.session_kind = SessionKindDto::Remote;
@@ -548,13 +555,99 @@ impl<T: GameTransport> ClientApp<T> {
                 let snap = pool_balls_from_dto(&next_state.balls);
                 self.pool_anim.load_static(&snap);
                 self.pool_state = Some(next_state);
+                self.pool_cue_preview = None;
                 self.last_warn_second = None;
+                self.remote_clock_accum_ms = 0;
             }
             self.sync_game_views();
         }
+        self.tick_remote_clocks(dt_ms);
         self.transport.tick(dt_ms);
         self.drain_transport();
         self.take_dirty()
+    }
+
+    /// Visually ticks online game clocks between authoritative server snapshots.
+    /// Clamps displayed clocks at `1_000 ms` so the server remains strictly authoritative on timeout.
+    fn tick_remote_clocks(&mut self, dt_ms: u32) {
+        if self.view.session_kind != SessionKindDto::Remote
+            || self.remote_paused
+            || self.pool_anim.is_playing()
+        {
+            return;
+        }
+        self.remote_clock_accum_ms = self.remote_clock_accum_ms.saturating_add(dt_ms);
+        if self.remote_clock_accum_ms < 1_000 {
+            return;
+        }
+        let whole_secs = self.remote_clock_accum_ms / 1_000;
+        self.remote_clock_accum_ms %= 1_000;
+        let dec_ms = whole_secs.saturating_mul(1_000);
+        let mut changed = false;
+
+        if let Some(pool) = self.pool_state.as_mut()
+            && pool.outcome.is_none()
+            && !pool.free_practice
+            && !pool.bot_thinking
+            && pool.settings.shot_timer_secs > 0
+            && pool.turn_ms_left > 1_000
+        {
+            let next = pool.turn_ms_left.saturating_sub(dec_ms).max(1_000);
+            if next != pool.turn_ms_left {
+                pool.turn_ms_left = next;
+                let snap_copy = pool.clone();
+                self.check_pool_clock_warning(&snap_copy);
+                changed = true;
+            }
+        } else if let Some(chk) = self.checkers_state.as_mut()
+            && chk.outcome.is_none()
+            && !chk.bot_thinking
+        {
+            match chk.settings.clock_mode {
+                CheckersClockModeDto::Unlimited => {}
+                CheckersClockModeDto::Move => {
+                    if chk.turn_ms_left > 1_000 {
+                        chk.turn_ms_left = chk.turn_ms_left.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+                CheckersClockModeDto::Game => {
+                    let idx = usize::from(matches!(chk.active_seat, SeatDto::Two));
+                    if let Some(clock) = chk.clocks_ms.get_mut(idx)
+                        && *clock > 1_000
+                    {
+                        *clock = clock.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+            }
+        } else if let Some(chs) = self.chess_state.as_mut()
+            && chs.outcome.is_none()
+            && !chs.bot_thinking
+        {
+            match chs.settings.clock_mode {
+                CheckersClockModeDto::Unlimited => {}
+                CheckersClockModeDto::Move => {
+                    if chs.turn_ms_left > 1_000 {
+                        chs.turn_ms_left = chs.turn_ms_left.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+                CheckersClockModeDto::Game => {
+                    let idx = usize::from(matches!(chs.active_seat, SeatDto::Two));
+                    if let Some(clock) = chs.clocks_ms.get_mut(idx)
+                        && *clock > 1_000
+                    {
+                        *clock = clock.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if changed {
+            self.sync_game_views();
+        }
     }
 
     /// Drains all discrete [`SoundCue`]s emitted since the last call.
@@ -623,15 +716,17 @@ impl<T: GameTransport> ClientApp<T> {
             }
             UiInput::PoolPreviewCue { x, y } => self.handle_pool_preview_cue(x, y),
             UiInput::PoolPlaceCue { x, y } => {
+                let had_preview = self.pool_cue_preview.take().is_some();
                 if self.can_act_pool() && self.pool_state.as_ref().is_some_and(|st| st.ball_in_hand)
                 {
-                    self.pool_cue_preview = None;
                     self.send_checked(ClientMessage::PoolPlaceCue { x, y });
+                }
+                if had_preview {
+                    self.sync_game_views();
                 }
             }
             UiInput::PoolCancelCuePreview => {
-                if self.pool_cue_preview.is_some() {
-                    self.pool_cue_preview = None;
+                if self.pool_cue_preview.take().is_some() {
                     self.sync_game_views();
                 }
             }
@@ -1110,47 +1205,7 @@ impl<T: GameTransport> ClientApp<T> {
                     self.dirty = true;
                 }
                 ServerMessage::SessionState { game, mode, status } => {
-                    self.view.screen = if let (Some(game), Some(mode)) = (game, mode) {
-                        let checkers = if game == GameKindDto::Checkers {
-                            self.checkers_state
-                                .as_ref()
-                                .map(|st| Box::new(self.build_checkers_view(st)))
-                        } else {
-                            None
-                        };
-                        let pool = if game == GameKindDto::Pool {
-                            self.pool_state
-                                .as_ref()
-                                .map(|st| Box::new(self.build_pool_view(st)))
-                        } else {
-                            None
-                        };
-                        let chess = if game == GameKindDto::Chess {
-                            self.chess_state
-                                .as_ref()
-                                .map(|st| Box::new(self.build_chess_view(st)))
-                        } else {
-                            None
-                        };
-                        ScreenView::GameShell {
-                            game,
-                            mode,
-                            status,
-                            checkers,
-                            pool,
-                            chess,
-                        }
-                    } else {
-                        self.checkers_state = None;
-                        self.chess_state = None;
-                        self.pool_state = None;
-                        self.pending_pool_state = None;
-                        self.selected_path.clear();
-                        self.chess_selected_square = None;
-                        self.chess_pending_promotion = None;
-                        ScreenView::Home
-                    };
-                    self.dirty = true;
+                    self.handle_session_state(game, mode, status);
                 }
                 ServerMessage::CheckersSnapshot { state } => {
                     self.handle_checkers_snapshot(state);
@@ -1170,6 +1225,15 @@ impl<T: GameTransport> ClientApp<T> {
                 }
                 ServerMessage::Error { code, .. } => {
                     self.view.last_error = Some(code);
+                    self.dirty = true;
+                }
+                ServerMessage::GamePause { .. } => {
+                    self.remote_paused = true;
+                    self.dirty = true;
+                }
+                ServerMessage::GameResume {} => {
+                    self.remote_paused = false;
+                    self.remote_clock_accum_ms = 0;
                     self.dirty = true;
                 }
                 ServerMessage::AuthSent {}
@@ -1196,8 +1260,6 @@ impl<T: GameTransport> ClientApp<T> {
                 | ServerMessage::Kicked { .. }
                 | ServerMessage::GameOver(_)
                 | ServerMessage::RematchState { .. }
-                | ServerMessage::GamePause { .. }
-                | ServerMessage::GameResume {}
                 | ServerMessage::ReportSaved { .. } => {
                     // Handled by the Step 2 online lounge session controller.
                     self.dirty = true;
@@ -1206,8 +1268,61 @@ impl<T: GameTransport> ClientApp<T> {
         }
     }
 
+    fn handle_session_state(
+        &mut self,
+        game: Option<GameKindDto>,
+        mode: Option<LocalModeDto>,
+        status: String,
+    ) {
+        self.view.screen = if let (Some(game), Some(mode)) = (game, mode) {
+            let checkers = if game == GameKindDto::Checkers {
+                self.checkers_state
+                    .as_ref()
+                    .map(|st| Box::new(self.build_checkers_view(st)))
+            } else {
+                None
+            };
+            let pool = if game == GameKindDto::Pool {
+                self.pool_state
+                    .as_ref()
+                    .map(|st| Box::new(self.build_pool_view(st)))
+            } else {
+                None
+            };
+            let chess = if game == GameKindDto::Chess {
+                self.chess_state
+                    .as_ref()
+                    .map(|st| Box::new(self.build_chess_view(st)))
+            } else {
+                None
+            };
+            ScreenView::GameShell {
+                game,
+                mode,
+                status,
+                checkers,
+                pool,
+                chess,
+            }
+        } else {
+            self.checkers_state = None;
+            self.chess_state = None;
+            self.pool_state = None;
+            self.pending_pool_state = None;
+            self.selected_path.clear();
+            self.chess_selected_square = None;
+            self.chess_pending_promotion = None;
+            ScreenView::Home
+        };
+        self.dirty = true;
+    }
+
     fn handle_pool_snapshot(&mut self, state: PoolStateDto) {
-        if self.pool_anim.is_playing() {
+        self.remote_paused = false;
+        self.remote_clock_accum_ms = 0;
+        self.pool_cue_preview = None;
+        let is_fresh_rack = state.turn_number == 1 && state.is_break_shot;
+        if self.pool_anim.is_playing() && !is_fresh_rack {
             self.pending_pool_state = Some(state);
             return;
         }
@@ -1229,6 +1344,9 @@ impl<T: GameTransport> ClientApp<T> {
         shot: PoolShotDto,
         state: PoolStateDto,
     ) {
+        self.remote_paused = false;
+        self.remote_clock_accum_ms = 0;
+        self.pool_cue_preview = None;
         let pre = pool_balls_from_dto(pre_balls);
         let snap = pool_balls_from_dto(&state.balls);
         let sim = simulate_shot(&pre, pool_shot_from_dto(shot), true);
@@ -1246,6 +1364,8 @@ impl<T: GameTransport> ClientApp<T> {
     }
 
     fn handle_checkers_snapshot(&mut self, state: CheckersStateDto) {
+        self.remote_paused = false;
+        self.remote_clock_accum_ms = 0;
         let prev_moves = self.checkers_state.as_ref().map_or(0, |p| p.moves.len());
         let prev_outcome = self.checkers_state.as_ref().and_then(|p| p.outcome);
         let turn_changed = self
@@ -1283,6 +1403,8 @@ impl<T: GameTransport> ClientApp<T> {
     }
 
     fn handle_chess_snapshot(&mut self, state: ChessStateDto) {
+        self.remote_paused = false;
+        self.remote_clock_accum_ms = 0;
         let prev_moves = self.chess_state.as_ref().map_or(0, |p| p.moves.len());
         let prev_outcome = self.chess_state.as_ref().and_then(|p| p.outcome);
         let is_fresh_match = state.turn_number == 1
@@ -1546,5 +1668,79 @@ mod tests {
         assert!(changed);
         assert_eq!(app.view_model().screen, ScreenView::Home);
         assert_eq!(app.view_model().last_error, Some(ErrorCode::Invalid));
+    }
+
+    #[test]
+    fn online_invalid_pool_cue_drop_clears_cue_preview_and_keeps_cue_visible() {
+        use crate::bridge_adapter::BridgeTransport;
+        use boomer_domain::Seat;
+        use boomer_domain::pool::{PoolGame, PoolSettings};
+
+        let mut app = ClientApp::new(BridgeTransport::new());
+        app.enter_remote_game(GameKindDto::Pool, RemoteRole::Seat1);
+        let game = PoolGame::new(Seat::One, PoolSettings::default(), false, 7);
+        let balls = game
+            .balls()
+            .iter()
+            .map(|b| boomer_protocol::PoolBallDto {
+                id: b.id,
+                x: b.pos.x,
+                y: b.pos.y,
+                pocketed: b.pocketed,
+            })
+            .collect();
+        let state = PoolStateDto {
+            balls,
+            active_seat: SeatDto::One,
+            groups: [None, None],
+            pocketed_by_seat: [Vec::new(), Vec::new()],
+            is_break_shot: true,
+            ball_in_hand: true,
+            ball_in_hand_behind_line: true,
+            is_on_eight_ball: false,
+            free_practice: false,
+            turn_number: 1,
+            settings: PoolSettingsDto::default(),
+            turn_ms_left: 30_000,
+            last_fouls: Vec::new(),
+            last_potted: Vec::new(),
+            reracked: false,
+            bot_thinking: false,
+            outcome: None,
+        };
+        app.transport_mut()
+            .push_inbound(ServerMessage::PoolSnapshot { state });
+        assert!(app.poll_transport());
+
+        // Drag cue ball to an invalid spot past the head-string line.
+        assert!(app.handle_input(UiInput::PoolPreviewCue { x: 1.5, y: 0.635 }));
+        if let ScreenView::GameShell {
+            pool: Some(view), ..
+        } = &app.view_model().screen
+        {
+            assert!(view.cue_preview.is_some());
+        } else {
+            panic!("expected pool shell");
+        }
+
+        // Dropping emits PoolPlaceCue then PoolCancelCuePreview; server rejects with Error.
+        assert!(app.handle_input(UiInput::PoolPlaceCue { x: 1.5, y: 0.635 }));
+        let _ = app.handle_input(UiInput::PoolCancelCuePreview);
+        app.transport_mut().push_inbound(ServerMessage::Error {
+            code: ErrorCode::IllegalAction,
+            re: "pool.place_cue".to_owned(),
+        });
+        assert!(app.poll_transport());
+
+        // Cue preview MUST be cleared so the cue stick remains visible for aiming!
+        if let ScreenView::GameShell {
+            pool: Some(view), ..
+        } = &app.view_model().screen
+        {
+            assert!(view.cue_preview.is_none());
+            assert!(view.aim_preview.is_some());
+        } else {
+            panic!("expected pool shell");
+        }
     }
 }
