@@ -90,7 +90,7 @@ async fn main() {
         |client_id| Arc::new(GoogleIdTokenVerifier::new(client_id.clone())),
     );
 
-    let ai_friend = build_ai_friend(&config);
+    let ai_friend = build_ai_friend(&config, Arc::clone(&repos.admin));
 
     let signer = Arc::new(TokenSigner::new(config.session_secret.as_bytes()));
     let state = AppState::new(
@@ -130,7 +130,7 @@ async fn main() {
     }
 }
 
-fn build_ai_friend(config: &ServerConfig) -> Arc<dyn AiFriend> {
+fn build_ai_friend(config: &ServerConfig, admin_repo: Arc<dyn AdminRepo>) -> Arc<dyn AiFriend> {
     config.anthropic.as_ref().map_or_else(
         || {
             info!("ANTHROPIC_API_KEY not set; AI Friend chat companion disabled");
@@ -142,9 +142,9 @@ fn build_ai_friend(config: &ServerConfig) -> Arc<dyn AiFriend> {
                 max_tokens = anthropic.max_tokens,
                 max_calls = anthropic.max_calls,
                 system_prompt_file = %anthropic.system_prompt_file.display(),
-                "configured Anthropic AI Friend chat companion"
+                "configured Anthropic AI Friend chat companion (SQL prompt override enabled)"
             );
-            Arc::new(AnthropicAiFriend::new(anthropic))
+            Arc::new(AnthropicAiFriend::new(anthropic).with_admin_repo(admin_repo))
         },
     )
 }

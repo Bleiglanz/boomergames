@@ -1,3 +1,4 @@
+import type { VoiceManager } from "../audio/voice.js";
 import type { Strings } from "../i18n/strings.js";
 import type {
   ChatLineDto,
@@ -10,6 +11,7 @@ import type {
 } from "../online/session.js";
 import type { BotLevelDto, GameKindDto } from "../wasm_bridge.js";
 import { appendChatTextWithKatex } from "./chat_math.js";
+import { buildVoiceBar } from "./voice_bar.js";
 
 const AVATAR_BADGES: readonly string[] = [
   "🎱",
@@ -142,6 +144,7 @@ function makeBtn(
 export class LobbyController {
   private readonly root: HTMLElement;
   private readonly session: OnlineSession;
+  private readonly voice: VoiceManager;
   private strings: Strings;
   private readonly onReturnOffline: () => void;
   private loungeTab: LoungeTab = "tables";
@@ -150,18 +153,26 @@ export class LobbyController {
   private highscoresGame: GameKindDto = "pool";
   private copiedNotice = false;
   private unsubscribe: (() => void) | null = null;
+  private unsubscribeVoice: (() => void) | null = null;
 
   constructor(
     root: HTMLElement,
     session: OnlineSession,
+    voice: VoiceManager,
     strings: Strings,
     onReturnOffline: () => void,
   ) {
     this.root = root;
     this.session = session;
+    this.voice = voice;
     this.strings = strings;
     this.onReturnOffline = onReturnOffline;
     this.unsubscribe = session.subscribe(() => this.render());
+    this.unsubscribeVoice = voice.subscribe(() => {
+      if (this.session.state.activeTable !== null) {
+        this.render();
+      }
+    });
     this.render();
   }
 
@@ -174,6 +185,10 @@ export class LobbyController {
     if (this.unsubscribe !== null) {
       this.unsubscribe();
       this.unsubscribe = null;
+    }
+    if (this.unsubscribeVoice !== null) {
+      this.unsubscribeVoice();
+      this.unsubscribeVoice = null;
     }
   }
 
@@ -794,7 +809,8 @@ export class LobbyController {
     metaNote.className = "status-box";
     metaNote.textContent = `${table.settings.type} · ${table.settings.rated ? s.loungeRated : s.loungeUnrated} · ${table.settings.timer > 0 ? `${table.settings.timer}s` : s.clockUnlimited} · ${table.settings.muteSpectators ? s.loungeSpectatorsMuted : s.loungeSpectatorsOpen}`;
 
-    tablePanel.append(titleRow, seatsStrip, actionRow, metaNote);
+    const voiceBar = buildVoiceBar(this.voice, s);
+    tablePanel.append(titleRow, seatsStrip, actionRow, voiceBar.root, metaNote);
 
     const chatPanel = this.buildChatPanel(table.chat, "table", s.loungeTableChatTitle);
     chatPanel.dataset.mobileActive = String(this.tableTab === "chat");

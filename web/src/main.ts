@@ -2,6 +2,7 @@ import "./styles/classic.css";
 
 import { JAZZ_TRACKS, MusicPlayer } from "./audio/music.js";
 import { SoundSynth } from "./audio/synth.js";
+import { VoiceManager } from "./audio/voice.js";
 import { StockfishEngine } from "./chess/stockfish_engine.js";
 import { getStrings, type Strings } from "./i18n/strings.js";
 import {
@@ -15,6 +16,7 @@ import { StageRenderer } from "./render/renderer.js";
 import { mountAdminPage } from "./ui/admin.js";
 import { appendChatTextWithKatex } from "./ui/chat_math.js";
 import { LobbyController } from "./ui/lobby.js";
+import { buildVoiceBar, type VoiceBarWidget } from "./ui/voice_bar.js";
 import {
   RemoteWasmBridge,
   WasmBridge,
@@ -333,6 +335,7 @@ interface PoolWidgets {
 interface InlineTableChat {
   readonly log: HTMLElement;
   readonly aiBtn: HTMLButtonElement;
+  readonly voiceBar: VoiceBarWidget;
   lastKey: string;
 }
 
@@ -395,6 +398,9 @@ async function bootstrap(): Promise<void> {
   bridge.drainSoundCues();
 
   const onlineSession = new OnlineSession();
+  const voiceManager = new VoiceManager(onlineSession, prefs.muted, prefs.volume, (active) => {
+    music.setDucked(active);
+  });
   const initialIntent = parseHashIntent();
   let onlineView =
     initialIntent.loginToken !== undefined || initialIntent.tableId !== undefined;
@@ -559,6 +565,13 @@ async function bootstrap(): Promise<void> {
     const bridgeChanged = syncRemoteBridge();
     if (onlineView && (bridgeChanged || currentOnlineMatch() !== null || mountedShell !== null)) {
       renderApp();
+    }
+  });
+
+  voiceManager.subscribe(() => {
+    if (mountedShell?.inlineChat !== null && mountedShell?.inlineChat !== undefined) {
+      const s = getStrings(activeBridge().viewModel().lang);
+      mountedShell.inlineChat.voiceBar.sync(s);
     }
   });
 
@@ -830,6 +843,7 @@ async function bootstrap(): Promise<void> {
     } else if (onlineView) {
       controls.append(
         makeButton(s.navOfflinePlay, () => {
+          voiceManager.stop();
           onlineView = false;
           syncRemoteBridge();
           renderApp();
@@ -863,6 +877,7 @@ async function bootstrap(): Promise<void> {
           synth.unlock();
           music.unlock();
         }
+        voiceManager.setOutputLevel(synth.isMuted(), synth.getVolume());
         soundBtn.textContent = synth.isMuted() ? s.soundOff : s.soundOn;
         soundBtn.className = synth.isMuted() ? "classic-btn" : "classic-btn active-toggle";
         soundBtn.setAttribute("aria-pressed", String(!synth.isMuted()));
@@ -893,6 +908,7 @@ async function bootstrap(): Promise<void> {
         soundBtn.className = synth.isMuted() ? "classic-btn" : "classic-btn active-toggle";
         soundBtn.setAttribute("aria-pressed", String(!synth.isMuted()));
       }
+      voiceManager.setOutputLevel(synth.isMuted(), nextVol);
       if (!shouldMute) {
         synth.unlock();
         music.unlock();
@@ -991,7 +1007,8 @@ async function bootstrap(): Promise<void> {
       const loungeHost = document.createElement("div");
       main.append(loungeHost);
       root.append(main);
-      lobbyController = new LobbyController(loungeHost, onlineSession, s, () => {
+      lobbyController = new LobbyController(loungeHost, onlineSession, voiceManager, s, () => {
+        voiceManager.stop();
         onlineView = false;
         syncRemoteBridge();
         renderApp();
@@ -1032,7 +1049,7 @@ async function bootstrap(): Promise<void> {
 
       let inlineChat: InlineTableChat | null = null;
       if (onlineMatch !== null) {
-        inlineChat = buildInlineTableChat(sidePanelHost, s, onlineSession);
+        inlineChat = buildInlineTableChat(sidePanelHost, s, onlineSession, voiceManager);
       }
 
       let poolWidgets: PoolWidgets | null = null;
@@ -1411,9 +1428,12 @@ function buildInlineTableChat(
   parent: HTMLElement,
   s: Strings,
   session: OnlineSession,
+  voice: VoiceManager,
 ): InlineTableChat {
   const wrap = document.createElement("div");
   wrap.className = "inline-chat-panel";
+
+  const voiceBar = buildVoiceBar(voice, s);
 
   const headerRow = document.createElement("div");
   headerRow.className = "chat-header-row";
@@ -1459,9 +1479,9 @@ function buildInlineTableChat(
   });
 
   form.append(input, sendBtn);
-  wrap.append(headerRow, log, form);
+  wrap.append(voiceBar.root, headerRow, log, form);
   parent.append(wrap);
-  return { log, aiBtn, lastKey: "" };
+  return { log, aiBtn, voiceBar, lastKey: "" };
 }
 
 function updateInlineTableChat(
@@ -1472,6 +1492,7 @@ function updateInlineTableChat(
   aiAvailable: boolean,
   aiEnabled: boolean,
 ): void {
+  chat.voiceBar.sync(s);
   chat.aiBtn.style.display = aiAvailable ? "" : "none";
   if (aiAvailable) {
     chat.aiBtn.textContent = aiEnabled ? s.aiFriendOn : s.aiFriendOff;

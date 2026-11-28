@@ -47,6 +47,17 @@ pub struct AnthropicConfig {
     pub system_prompt_file_explicit: bool,
 }
 
+/// Optional Cloudflare Calls TURN relay configuration (1,000 GB/month free tier).
+#[derive(Debug, Clone)]
+pub struct TurnConfig {
+    /// Cloudflare Calls TURN Token ID (`CLOUDFLARE_TURN_KEY_ID`).
+    pub key_id: String,
+    /// Cloudflare Calls TURN API token (`CLOUDFLARE_TURN_API_TOKEN`).
+    pub api_token: String,
+    /// When `true`, advises browsers to use `iceTransportPolicy: "relay"` (hides peer IPs).
+    pub relay_only: bool,
+}
+
 /// Runtime configuration for `boomer-server`.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -66,6 +77,8 @@ pub struct ServerConfig {
     pub google_client_id: Option<String>,
     /// Optional Anthropic Claude API config (`ANTHROPIC_API_KEY`).
     pub anthropic: Option<AnthropicConfig>,
+    /// Optional Cloudflare Calls TURN relay config (`CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_API_TOKEN`).
+    pub turn: Option<TurnConfig>,
 }
 
 impl Default for ServerConfig {
@@ -79,6 +92,7 @@ impl Default for ServerConfig {
             smtp: None,
             google_client_id: None,
             anthropic: None,
+            turn: None,
         }
     }
 }
@@ -152,6 +166,25 @@ impl ServerConfig {
                 }
             });
 
+        let turn = match (
+            std::env::var("CLOUDFLARE_TURN_KEY_ID")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
+            std::env::var("CLOUDFLARE_TURN_API_TOKEN")
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
+        ) {
+            (Some(key_id), Some(api_token)) => Some(TurnConfig {
+                key_id,
+                api_token,
+                relay_only: std::env::var("CLOUDFLARE_TURN_RELAY_ONLY")
+                    .is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
+            }),
+            _ => None,
+        };
+
         Self {
             bind_addr,
             static_dir,
@@ -161,6 +194,7 @@ impl ServerConfig {
             smtp,
             google_client_id,
             anthropic,
+            turn,
         }
     }
 }

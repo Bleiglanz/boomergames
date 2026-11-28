@@ -11,6 +11,13 @@ export type TableVisibilityDto = "public" | "protected" | "private";
 export type TablePhaseDto = "waiting" | "playing" | "over";
 export type TableRoleDto = "player" | "spectator";
 export type ChatScopeDto = "lobby" | "table";
+export type VoiceSignalKindDto = "offer" | "answer" | "ice";
+
+export interface VoiceSignalDto {
+  readonly from: string;
+  readonly kind: VoiceSignalKindDto;
+  readonly payload: string;
+}
 
 export interface UserDto {
   readonly id: string;
@@ -99,6 +106,7 @@ export interface TableSnapshotDto {
   readonly msLeft: number;
   readonly aiFriendAvailable?: boolean;
   readonly aiFriend?: boolean;
+  readonly voice?: readonly [boolean, boolean];
 }
 
 export interface TableUpdateDto {
@@ -109,6 +117,7 @@ export interface TableUpdateDto {
   readonly ready: readonly [boolean, boolean];
   readonly watchers: readonly UserDto[];
   readonly phase: TablePhaseDto;
+  readonly voice?: readonly [boolean, boolean];
 }
 
 export interface PendingInviteView {
@@ -262,6 +271,7 @@ export class OnlineSession {
   private pendingAccountSave = false;
   private readonly listeners = new Set<() => void>();
   private readonly gameFrameListeners = new Set<(rawJson: string) => void>();
+  private readonly voiceSignalListeners = new Set<(sig: VoiceSignalDto) => void>();
   public latestGameFrameJson: string | null = null;
 
   subscribe(fn: () => void): () => void {
@@ -276,6 +286,19 @@ export class OnlineSession {
     return () => {
       this.gameFrameListeners.delete(fn);
     };
+  }
+
+  subscribeVoiceSignals(fn: (sig: VoiceSignalDto) => void): () => void {
+    this.voiceSignalListeners.add(fn);
+    return () => {
+      this.voiceSignalListeners.delete(fn);
+    };
+  }
+
+  private emitVoiceSignal(sig: VoiceSignalDto): void {
+    for (const fn of this.voiceSignalListeners) {
+      fn(sig);
+    }
   }
 
   private emitGameFrame(rawJson: string): void {
@@ -422,6 +445,14 @@ export class OnlineSession {
 
   setAiFriend(scope: ChatScopeDto, enabled: boolean): void {
     this.send("chat.ai.set", { scope, enabled });
+  }
+
+  setVoice(enabled: boolean): void {
+    this.send("voice.set", { enabled });
+  }
+
+  sendVoiceSignal(kind: VoiceSignalKindDto, payload: string): void {
+    this.send("voice.signal", { kind, payload });
   }
 
   createTable(settings: TableSettingsDto): void {
@@ -742,6 +773,25 @@ export class OnlineSession {
         }
         break;
       }
+      case "voice.state": {
+        if (this.state.activeTable !== null && Array.isArray(d.seats)) {
+          const seats = d.seats as [boolean, boolean];
+          this.state.activeTable = {
+            ...this.state.activeTable,
+            voice: [Boolean(seats[0]), Boolean(seats[1])],
+          };
+        }
+        break;
+      }
+      case "voice.signal": {
+        const from = typeof d.from === "string" ? d.from : "";
+        const kind = d.kind as VoiceSignalKindDto;
+        const payload = typeof d.payload === "string" ? d.payload : "";
+        if (from !== "" && payload !== "") {
+          this.emitVoiceSignal({ from, kind, payload });
+        }
+        return;
+      }
       case "table.snapshot": {
         const nextTable = d as unknown as TableSnapshotDto;
         if (this.state.activeTable?.id !== nextTable.id) {
@@ -771,6 +821,7 @@ export class OnlineSession {
             ready: upd.ready,
             watchers: upd.watchers,
             phase: upd.phase,
+            voice: upd.voice ?? this.state.activeTable.voice,
           };
         }
         break;

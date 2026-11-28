@@ -169,6 +169,15 @@ export interface Strings {
   readonly aiFriendOn: string;
   readonly aiFriendOff: string;
   readonly aiFriendTooltip: string;
+  readonly voiceOff: string;
+  readonly voiceWaiting: string;
+  readonly voiceConnecting: string;
+  readonly voiceConnected: string;
+  readonly voicePeerReadyHint: string;
+  readonly voiceMuteMic: string;
+  readonly voiceUnmuteMic: string;
+  readonly voiceSpeaking: string;
+  readonly voiceTooltip: string;
   readonly loungeNoTables: string;
   readonly loungeOpenSeat: string;
   readonly loungeRated: string;
@@ -396,6 +405,15 @@ const EN: Strings = {
   aiFriendOn: "🤖 AI Friend: On",
   aiFriendOff: "🤖 AI Friend: Off",
   aiFriendTooltip: "Toggle Claude AI Friend in this chatroom (chimes in every 2–3 messages)",
+  voiceOff: "🎙️ Voice: Off",
+  voiceWaiting: "🎙️ Voice: Waiting…",
+  voiceConnecting: "🎙️ Voice: Connecting…",
+  voiceConnected: "🎙️ Voice: Live",
+  voicePeerReadyHint: "Opponent wants voice chat — click to join!",
+  voiceMuteMic: "Mute Mic",
+  voiceUnmuteMic: "🔇 Unmute Mic",
+  voiceSpeaking: "Speaking",
+  voiceTooltip: "Opt-in 1-on-1 WebRTC voice chat with your table opponent (both players must enable)",
   loungeNoTables: "No open tables yet. Click Create Table or Play Now!",
   loungeOpenSeat: "Open",
   loungeRated: "Rated",
@@ -622,6 +640,15 @@ const DE: Strings = {
   aiFriendOn: "🤖 KI-Freund: An",
   aiFriendOff: "🤖 KI-Freund: Aus",
   aiFriendTooltip: "Claude KI-Freund in diesem Chat ein-/ausschalten (meldet sich alle 2–3 Nachrichten)",
+  voiceOff: "🎙️ Sprache: Aus",
+  voiceWaiting: "🎙️ Sprache: Wartet…",
+  voiceConnecting: "🎙️ Sprache: Verbindet…",
+  voiceConnected: "🎙️ Sprache: Aktiv",
+  voicePeerReadyHint: "Gegner hat Sprachchat aktiviert — klicke zum Beitreten!",
+  voiceMuteMic: "Mikro stumm",
+  voiceUnmuteMic: "🔇 Mikro an",
+  voiceSpeaking: "Spricht",
+  voiceTooltip: "Optionaler 1-gegen-1-Sprachchat per WebRTC (beide Spieler müssen aktivieren)",
   loungeNoTables: "Noch keine offenen Tische. Erstelle einen Tisch oder nutze Jetzt spielen!",
   loungeOpenSeat: "Frei",
   loungeRated: "Gewertet",

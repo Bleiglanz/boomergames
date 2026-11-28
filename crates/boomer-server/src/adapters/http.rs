@@ -61,9 +61,13 @@ Boomergames is a 100% free, non-commercial 8-Ball Pool, Checkers, and Chess port
      lounge and games. You may change your nickname on every login.
    - Game statistics: Elo ratings, win counts, and recent match summaries.
 
-2. Ephemeral chat:
+2. Ephemeral chat & optional Table Voice Chat:
    - Lounge and table chat messages are held in memory only and automatically
      deleted after 24 hours (or sooner when a table closes or the server restarts).
+   - Optional 1-on-1 Table Voice Chat is strictly opt-in (off by default) and
+     never recorded or stored. Audio streams via WebRTC directly between seated
+     players (which may expose your IP address to your table opponent unless a
+     TURN relay is configured).
 
 3. Guest play:
    - Playing as a guest requires no email or account. Only an ephemeral guest
@@ -92,10 +96,14 @@ Dame- und Schach-Portal.
      (bei jedem Login aenderbar).
    - Spielstatistiken: Elo-Wertungen, Siege und letzte Partien.
 
-2. Fluechtiger Chat:
+2. Fluechtiger Chat & optionaler Tisch-Sprachchat:
    - Nachrichten im Raum- und Tisch-Chat werden nur im Arbeitsspeicher gehalten
      und automatisch nach 24 Stunden geloescht (oder frueher beim Schliessen
      eines Tisches bzw. Neustart des Servers).
+   - Der optionale 1-gegen-1-Sprachchat am Tisch ist standardmaessig deaktiviert
+     (reines Opt-in) und wird niemals aufgezeichnet oder gespeichert. Audio wird
+     per WebRTC direkt zwischen den beiden Spielern uebertragen (dabei kann die
+     IP-Adresse fuer den Gegner sichtbar werden, sofern kein TURN-Relay aktiv ist).
 
 3. Keine Cookies, keine Werbung, kein Tracking:
    - Boomergames setzt keine Cookies, zeigt keine Werbung, nutzt keine
@@ -198,6 +206,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/about", get(impressum_handler))
         .route("/impressum", get(impressum_handler))
         .route("/ws", get(ws_upgrade_handler))
+        .route("/api/voice/ice", get(voice_ice_handler))
         .route(
             "/api/telemetry/offline",
             post(offline_play_telemetry_handler),
@@ -357,5 +366,59 @@ async fn impressum_handler() -> impl IntoResponse {
     (
         [(CONTENT_TYPE, "text/plain; charset=utf-8")],
         IMPRESSUM_ABOUT,
+    )
+}
+
+/// Returns WebRTC ICE server configuration (`STUN` by default, or short-lived Cloudflare Calls `TURN`
+/// credentials when `CLOUDFLARE_TURN_KEY_ID` + `CLOUDFLARE_TURN_API_TOKEN` are configured).
+async fn voice_ice_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let default_stun = serde_json::json!([
+        { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }
+    ]);
+
+    let Some(turn) = state.config.turn.as_ref() else {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "iceServers": default_stun,
+                "relayOnly": false,
+            })),
+        );
+    };
+
+    let url = format!(
+        "https://rtc.live.cloudflare.com/v1/turn/keys/{}/credentials/generate-ice-servers",
+        turn.key_id
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    if let Ok(resp) = client
+        .post(&url)
+        .bearer_auth(&turn.api_token)
+        .json(&serde_json::json!({ "ttl": 3600 }))
+        .send()
+        .await
+        && resp.status().is_success()
+        && let Ok(body) = resp.json::<serde_json::Value>().await
+        && let Some(servers) = body.get("iceServers")
+    {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "iceServers": servers,
+                "relayOnly": turn.relay_only,
+            })),
+        );
+    }
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "iceServers": default_stun,
+            "relayOnly": false,
+        })),
     )
 }

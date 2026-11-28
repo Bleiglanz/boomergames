@@ -10,7 +10,10 @@ use tokio::sync::Semaphore;
 use tracing::{info, warn};
 
 use crate::config::AnthropicConfig;
-use crate::ports::{AiChatContext, AiFriend, AiFriendAdminInfo, BoxFuture, PortError};
+use crate::ports::{AdminRepo, AiChatContext, AiFriend, AiFriendAdminInfo, BoxFuture, PortError};
+
+/// `site_settings` key storing the admin-editable AI Friend system prompt in SQL.
+pub const SETTING_AI_SYSTEM_PROMPT: &str = "ai_system_prompt";
 
 /// Anthropic Messages API endpoint.
 const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -88,6 +91,7 @@ pub struct AnthropicAiFriend {
     max_tokens: u32,
     max_calls: u32,
     system_prompt_file: PathBuf,
+    admin_repo: Option<Arc<dyn AdminRepo>>,
     calls_used: AtomicU32,
     concurrency: Arc<Semaphore>,
     http: reqwest::Client,
@@ -156,36 +160,56 @@ impl AnthropicAiFriend {
             max_tokens: config.max_tokens,
             max_calls: config.max_calls,
             system_prompt_file: config.system_prompt_file.clone(),
+            admin_repo: None,
             calls_used: AtomicU32::new(0),
             concurrency: Arc::new(Semaphore::new(MAX_CONCURRENT_CALLS)),
             http,
         }
     }
 
-    /// Loads the configured system prompt file on demand (allowing live edits without restart),
-    /// falling back cleanly to [`AI_FRIEND_SYSTEM_PROMPT`] if absent, empty, or unreadable.
-    async fn resolve_system_prompt(&self) -> String {
+    /// Attaches the SQL [`AdminRepo`] so the system prompt is stored in and loaded from `site_settings`
+    /// without ever writing to `/etc` or the filesystem.
+    #[must_use]
+    pub fn with_admin_repo(mut self, admin_repo: Arc<dyn AdminRepo>) -> Self {
+        self.admin_repo = Some(admin_repo);
+        self
+    }
+
+    /// Resolves the active system prompt and its source (`"database"`, `"file"`, or `"default"`):
+    /// 1. SQL `site_settings['ai_system_prompt']` (editable live from `/antonadmin`),
+    /// 2. Optional read-only file (`ANTHROPIC_SYSTEM_PROMPT_FILE`),
+    /// 3. Built-in [`AI_FRIEND_SYSTEM_PROMPT`].
+    async fn resolve_system_prompt_with_source(&self) -> (String, &'static str) {
+        if let Some(ref repo) = self.admin_repo
+            && let Ok(Some(raw)) = repo.get_setting(SETTING_AI_SYSTEM_PROMPT).await
+        {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return (trimmed.to_owned(), "database");
+            }
+        }
         match tokio::fs::read_to_string(&self.system_prompt_file).await {
             Ok(raw) => {
                 let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    AI_FRIEND_SYSTEM_PROMPT.to_owned()
-                } else {
-                    trimmed.to_owned()
+                if !trimmed.is_empty() {
+                    return (trimmed.to_owned(), "file");
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                AI_FRIEND_SYSTEM_PROMPT.to_owned()
-            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => {
                 warn!(
                     path = %self.system_prompt_file.display(),
                     %err,
                     "failed to read AI Friend system prompt file; falling back to built-in prompt"
                 );
-                AI_FRIEND_SYSTEM_PROMPT.to_owned()
             }
         }
+        (AI_FRIEND_SYSTEM_PROMPT.to_owned(), "default")
+    }
+
+    /// Loads the active system prompt (SQL database -> read-only file -> built-in default).
+    async fn resolve_system_prompt(&self) -> String {
+        self.resolve_system_prompt_with_source().await.0
     }
 
     /// Formats compact context and recent chat lines into a single user prompt.
@@ -321,13 +345,7 @@ impl AiFriend for AnthropicAiFriend {
 
     fn admin_info(&self) -> BoxFuture<'_, AiFriendAdminInfo> {
         Box::pin(async move {
-            let file_prompt = tokio::fs::read_to_string(&self.system_prompt_file)
-                .await
-                .ok()
-                .map(|raw| raw.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            let using_custom_file = file_prompt.is_some();
-            let active_prompt = file_prompt.unwrap_or_else(|| AI_FRIEND_SYSTEM_PROMPT.to_owned());
+            let (active_prompt, source) = self.resolve_system_prompt_with_source().await;
             AiFriendAdminInfo {
                 configured: true,
                 model: self.model.clone(),
@@ -335,7 +353,8 @@ impl AiFriend for AnthropicAiFriend {
                 max_calls: self.max_calls,
                 prompt_file: Some(self.system_prompt_file.display().to_string()),
                 active_prompt,
-                using_custom_file,
+                prompt_source: source.to_owned(),
+                using_custom_file: source != "default",
             }
         })
     }
@@ -347,24 +366,21 @@ impl AiFriend for AnthropicAiFriend {
     fn save_system_prompt(&self, prompt: &str) -> BoxFuture<'_, Result<(), PortError>> {
         let trimmed = prompt.trim().to_owned();
         Box::pin(async move {
-            if trimmed.is_empty() || trimmed.len() > 8_192 {
+            if trimmed.len() > 8_192 {
                 return Err(PortError::Invalid(
-                    "system prompt must be between 1 and 8192 bytes".to_owned(),
+                    "system prompt must be at most 8192 bytes".to_owned(),
                 ));
             }
-            let content = format!("{trimmed}\n");
-            tokio::fs::write(&self.system_prompt_file, content)
-                .await
-                .map_err(|err| {
-                    PortError::Unavailable(format!(
-                        "failed to write {}: {err}",
-                        self.system_prompt_file.display()
-                    ))
-                })?;
+            let Some(ref repo) = self.admin_repo else {
+                return Err(PortError::Unavailable(
+                    "database settings store is not attached".to_owned(),
+                ));
+            };
+            repo.set_setting(SETTING_AI_SYSTEM_PROMPT, &trimmed).await?;
             info!(
-                path = %self.system_prompt_file.display(),
                 chars = trimmed.chars().count(),
-                "updated AI Friend system prompt file via admin console"
+                cleared = trimmed.is_empty(),
+                "updated AI Friend system prompt in SQL database via admin console"
             );
             Ok(())
         })
@@ -487,6 +503,36 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sql_database_prompt_overrides_file_and_clears_cleanly() {
+        let repo = Arc::new(crate::adapters::memory::MemoryRepos::new());
+        let cfg = AnthropicConfig {
+            api_key: "test-key-never-sent".to_owned(),
+            model: "claude-haiku-4-5".to_owned(),
+            max_tokens: 100,
+            max_calls: 2,
+            system_prompt_file: PathBuf::from("/nonexistent/boomer_ai_sql_test.txt"),
+            system_prompt_file_explicit: false,
+        };
+        let client = AnthropicAiFriend::new(&cfg).with_admin_repo(repo);
+
+        // Default before DB override.
+        assert_eq!(client.admin_info().await.prompt_source, "default");
+
+        // Save to SQL site_settings -> active immediately without touching /etc.
+        client
+            .save_system_prompt("SQL-backed prompt!")
+            .await
+            .unwrap();
+        let info = client.admin_info().await;
+        assert_eq!(info.prompt_source, "database");
+        assert_eq!(info.active_prompt, "SQL-backed prompt!");
+
+        // Clearing DB override reverts to default.
+        client.save_system_prompt("").await.unwrap();
+        assert_eq!(client.admin_info().await.prompt_source, "default");
     }
 
     #[test]

@@ -1158,6 +1158,8 @@ impl GameTransport for LocalSessionAdapter {
             | ClientMessage::LobbyJoin { .. }
             | ClientMessage::ChatSend { .. }
             | ClientMessage::ChatAiSet { .. }
+            | ClientMessage::VoiceSet { .. }
+            | ClientMessage::VoiceSignal { .. }
             | ClientMessage::TableCreate(_)
             | ClientMessage::TableJoin { .. }
             | ClientMessage::TableLeave {}

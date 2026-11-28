@@ -130,6 +130,7 @@ interface AdminOverview {
     readonly maxCalls: number;
     readonly promptFile: string | null;
     readonly activePrompt: string;
+    readonly promptSource: string;
     readonly usingCustomFile: boolean;
   };
 }
@@ -980,11 +981,16 @@ export function mountAdminPage(root: HTMLElement): void {
       return panel;
     }
 
+    const sourceLabel =
+      ai.promptSource === "database"
+        ? "SQL database (site_settings)"
+        : ai.promptSource === "file"
+          ? "Read-only file"
+          : "Built-in default";
     const metaRow = el("div", "control-row");
     metaRow.append(
       el("span", "admin-badge", `Calls used: ${ai.callsUsed} / ${ai.maxCalls}`),
-      el("span", "admin-badge", `Source: ${ai.usingCustomFile ? "Custom file" : "Built-in default"}`),
-      el("span", "admin-mono", `File: ${ai.promptFile ?? "—"}`),
+      el("span", "admin-badge", `Source: ${sourceLabel}`),
       makeBtn(
         "Reset Call Counter to 0",
         () => {
@@ -1005,18 +1011,24 @@ export function mountAdminPage(root: HTMLElement): void {
     const saveRow = el("div", "control-row");
     saveRow.append(
       makeBtn(
-        "Save System Prompt to Disk (Takes Effect Immediately)",
+        "Save System Prompt to SQL Database (Takes Effect Immediately)",
         () => {
           const val = textarea.value.trim();
           if (val === "") {
-            statusNotice = { kind: "error", text: "System prompt cannot be empty." };
+            statusNotice = { kind: "error", text: "System prompt cannot be empty (use Reset to revert to default)." };
             render();
             return;
           }
-          void postAction("/antonadmin/api/ai/prompt", { prompt: val }, "AI Friend system prompt saved to disk!");
+          void postAction("/antonadmin/api/ai/prompt", { prompt: val }, "AI Friend system prompt saved to SQL database!");
         },
         { primary: true },
       ),
+      makeBtn("Reset DB Override to Default", () => {
+        if (window.confirm("Clear the SQL database prompt override and revert to default?")) {
+          promptDraft = null;
+          void postAction("/antonadmin/api/ai/prompt", { prompt: "" }, "Cleared SQL prompt override — reverted to default.");
+        }
+      }),
       makeBtn("Reload from Server", () => {
         promptDraft = null;
         void loadOverview(false);

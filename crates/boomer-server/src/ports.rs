@@ -484,9 +484,11 @@ pub struct AiFriendAdminInfo {
     pub max_calls: u32,
     /// Configured prompt file path, if any.
     pub prompt_file: Option<String>,
-    /// Currently active system prompt (from file or built-in default).
+    /// Currently active system prompt (from SQL database, optional read-only file, or built-in default).
     pub active_prompt: String,
-    /// Whether the active prompt came from the custom file on disk.
+    /// Origin of `active_prompt`: `"database"`, `"file"`, or `"default"`.
+    pub prompt_source: String,
+    /// Whether the active prompt overrides the built-in default (from database or file).
     pub using_custom_file: bool,
 }
 
@@ -511,6 +513,7 @@ pub trait AiFriend: Send + Sync {
                 max_calls: 0,
                 prompt_file: None,
                 active_prompt: String::new(),
+                prompt_source: "default".to_owned(),
                 using_custom_file: false,
             }
         })
@@ -521,11 +524,11 @@ pub trait AiFriend: Send + Sync {
         0
     }
 
-    /// Persists an updated system prompt into the configured prompt file on disk.
+    /// Persists an updated system prompt into SQL `site_settings` (or clears the DB override when empty).
     fn save_system_prompt(&self, _prompt: &str) -> BoxFuture<'_, Result<(), PortError>> {
         Box::pin(async move {
             Err(PortError::Unavailable(
-                "AI Friend system prompt file is not configured".to_owned(),
+                "AI Friend system prompt storage is not configured".to_owned(),
             ))
         })
     }

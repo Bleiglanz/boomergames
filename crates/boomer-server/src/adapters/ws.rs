@@ -30,8 +30,8 @@ use crate::mapping::{
 use crate::ports::{NewActivityEvent, PortError, UserRecord};
 use crate::state::AppState;
 
-/// Maximum inbound JSON text frame size (4 KB per `incubation/plan.md` §9.6).
-const MAX_MESSAGE_BYTES: usize = 4_096;
+/// Maximum inbound JSON text frame size (16 KB; comfortably accommodates WebRTC SDP signals).
+const MAX_MESSAGE_BYTES: usize = 16_384;
 
 /// Bounded per-client outbound buffer; slow clients overflowing it are disconnected cleanly.
 const OUTBOUND_QUEUE_CAP: usize = 256;
@@ -642,7 +642,46 @@ async fn handle_table_scoped_message(
             )
             .await
         }
+        ClientMessage::VoiceSet { .. } | ClientMessage::VoiceSignal { .. } => {
+            handle_voice_message(msg, uid, session, state).await
+        }
         other => handle_game_action_message(other, uid, session, state).await,
+    }
+}
+
+async fn handle_voice_message(
+    msg: ClientMessage,
+    uid: String,
+    session: &ConnSession,
+    state: &AppState,
+) -> bool {
+    match msg {
+        ClientMessage::VoiceSet { enabled } => {
+            send_table_cmd(
+                session,
+                state,
+                "voice.set",
+                TableCmd::SetVoice {
+                    user_id: uid,
+                    enabled,
+                },
+            )
+            .await
+        }
+        ClientMessage::VoiceSignal { kind, payload } => {
+            send_table_cmd(
+                session,
+                state,
+                "voice.signal",
+                TableCmd::VoiceSignal {
+                    user_id: uid,
+                    kind,
+                    payload,
+                },
+            )
+            .await
+        }
+        _ => true,
     }
 }
 

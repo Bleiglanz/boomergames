@@ -39,7 +39,8 @@ pub use envelope::{
 pub use lobby::{
     ChatLineDto, ChatScopeDto, GameOverDto, InviteCloseReasonDto, KickReasonDto, LobbySnapshotDto,
     RatingChangeDto, TableGameOptsDto, TablePhaseDto, TableRoleDto, TableSettingsDto,
-    TableSnapshotDto, TableSummaryDto, TableUpdateDto, TableVisibilityDto, WinCountDto,
+    TableSnapshotDto, TableSummaryDto, TableUpdateDto, TableVisibilityDto, VoiceSignalKindDto,
+    WinCountDto,
 };
 pub use pool::{
     AimAidLevelDto, BallGroupDto, BallInHandRuleDto, EightOnBreakRuleDto, PoolBallDto, PoolFoulDto,

@@ -300,6 +300,7 @@ struct AdminAiFriendDto {
     max_calls: u32,
     prompt_file: Option<String>,
     active_prompt: String,
+    prompt_source: String,
     using_custom_file: bool,
 }
 
@@ -518,6 +519,7 @@ fn map_ai_dto(info: AiFriendAdminInfo) -> AdminAiFriendDto {
         max_calls: info.max_calls,
         prompt_file: info.prompt_file,
         active_prompt: info.active_prompt,
+        prompt_source: info.prompt_source,
         using_custom_file: info.using_custom_file,
     }
 }

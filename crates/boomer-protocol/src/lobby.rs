@@ -53,6 +53,18 @@ pub enum ChatScopeDto {
     Table,
 }
 
+/// WebRTC peer-to-peer voice signaling message kind relayed between seated players.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceSignalKindDto {
+    /// SDP offer created by Seat 1.
+    Offer,
+    /// SDP answer created by Seat 2.
+    Answer,
+    /// Trickle ICE candidate JSON payload.
+    Ice,
+}
+
 /// Reason a direct table invite closed without starting a match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -254,6 +266,9 @@ pub struct TableSnapshotDto {
     /// Whether AI Friend is currently enabled in this table's chat.
     #[serde(default)]
     pub ai_friend: bool,
+    /// Opt-in 1-on-1 WebRTC voice chat flags for Seat 1 and Seat 2.
+    #[serde(default)]
+    pub voice: [bool; 2],
 }
 
 /// Incremental table state update broadcast when seats, ready flags, settings, watchers, or phase change.
@@ -274,6 +289,9 @@ pub struct TableUpdateDto {
     pub watchers: Vec<UserDto>,
     /// Lifecycle phase.
     pub phase: TablePhaseDto,
+    /// Opt-in 1-on-1 WebRTC voice chat flags for Seat 1 and Seat 2.
+    #[serde(default)]
+    pub voice: [bool; 2],
 }
 
 /// Per-player Elo change included in `game.over` after a rated match.

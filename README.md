@@ -152,7 +152,10 @@ cd web && npm run typecheck && npm run build
 | `ANTHROPIC_MODEL` | `claude-haiku-4-5` | Anthropic model ID used for AI Friend replies. |
 | `ANTHROPIC_MAX_TOKENS` | `100` | Maximum output tokens per AI Friend reply (clamped to `32..=256`). |
 | `ANTHROPIC_MAX_CALLS` | `50` | Hard server-wide safety cap on Anthropic API calls per process run. |
-| `ANTHROPIC_SYSTEM_PROMPT_FILE` | `/etc/boomergames/ai_system_prompt.txt` | Optional UTF-8 text file overriding the built-in AI Friend system prompt (reloaded live on each reply; falls back to the built-in prompt if missing or empty). |
+| `ANTHROPIC_SYSTEM_PROMPT_FILE` | `/etc/boomergames/ai_system_prompt.txt` | Optional read-only UTF-8 text file fallback for the AI Friend system prompt (overridden when a prompt is saved in PostgreSQL `site_settings` via `/antonadmin`; falls back to the built-in prompt if neither is set). |
+| `CLOUDFLARE_TURN_KEY_ID` | *(unset → STUN)* | Optional Cloudflare Calls TURN Key ID for 1-on-1 Table Voice Chat NAT/firewall relay (1,000 GB/month free tier). |
+| `CLOUDFLARE_TURN_API_TOKEN` | *(unset → STUN)* | Optional Cloudflare Calls TURN API token paired with `CLOUDFLARE_TURN_KEY_ID`. |
+| `CLOUDFLARE_TURN_RELAY_ONLY` | `false` | Set to `true` (when TURN is configured) to force relay-only WebRTC so table opponents never see each other's IP addresses. |
 | `BOOMER_LOG_FORMAT` | *(text)* | Set to `json` for structured JSON logs in production. |
 
 > Never commit `.env` files, keys, or secrets. `.env` and `.env.*` are gitignored.

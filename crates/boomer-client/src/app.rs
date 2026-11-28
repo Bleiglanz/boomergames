@@ -1185,6 +1185,8 @@ impl<T: GameTransport> ClientApp<T> {
                 | ServerMessage::TableRemove { .. }
                 | ServerMessage::Chat { .. }
                 | ServerMessage::ChatAiState { .. }
+                | ServerMessage::VoiceState { .. }
+                | ServerMessage::VoiceSignal { .. }
                 | ServerMessage::InviteReceived { .. }
                 | ServerMessage::InviteClosed { .. }
                 | ServerMessage::PlayNowQueued { .. }

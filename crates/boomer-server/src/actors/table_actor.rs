@@ -14,7 +14,7 @@ use boomer_protocol::{
     BotLevelDto, ChatLineDto, ChatScopeDto, ErrorCode, GameKindDto, GameOverDto, KickReasonDto,
     PoolShotDto, RatingChangeDto, SeatDto, ServerMessage, TablePhaseDto, TableRoleDto,
     TableSettingsDto, TableSnapshotDto, TableSummaryDto, TableUpdateDto, TableVisibilityDto,
-    UserDto, UserStatusDto, WinCountDto,
+    UserDto, UserStatusDto, VoiceSignalKindDto, WinCountDto,
 };
 use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
@@ -45,6 +45,9 @@ const CHAT_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Bounded command mailbox capacity for each [`TableActor`].
 const TABLE_CMD_CAPACITY: usize = 64;
+
+/// Maximum serialized WebRTC SDP/ICE signal payload size in bytes (12 KB).
+const MAX_VOICE_SIGNAL_BYTES: usize = 12_288;
 
 /// Cloneable handle for sending downward commands to a [`TableActor`].
 #[derive(Debug, Clone)]
@@ -187,6 +190,22 @@ pub enum TableCmd {
         generation: u64,
         /// Generated reply text or error from [`crate::ports::AiFriend`].
         result: Result<String, PortError>,
+    },
+    /// Toggle opt-in 1-on-1 WebRTC voice chat for a seated human player.
+    SetVoice {
+        /// Requesting seated player wire ID.
+        user_id: String,
+        /// Desired voice opt-in state.
+        enabled: bool,
+    },
+    /// Relay a WebRTC SDP offer, answer, or ICE candidate to the opposing seated human.
+    VoiceSignal {
+        /// Sender wire ID.
+        user_id: String,
+        /// Signal type (`offer`, `answer`, `ice`).
+        kind: VoiceSignalKindDto,
+        /// Serialized SDP or ICE payload.
+        payload: String,
     },
     /// Toggle Ready for a seated player.
     ToggleReady {
@@ -347,6 +366,7 @@ pub struct TableActor {
     seats: [Option<SeatOccupant>; 2],
     ready: [bool; 2],
     rematch_ready: [bool; 2],
+    voice: [bool; 2],
     watchers: HashMap<String, TableClient>,
     phase: TablePhaseDto,
     chat: VecDeque<ChatLineDto>,
@@ -416,6 +436,7 @@ impl TableActor {
             seats: [first_seat, second_seat],
             ready: initial_ready,
             rematch_ready: [false, false],
+            voice: [false, false],
             watchers: HashMap::new(),
             phase: TablePhaseDto::Waiting,
             chat: VecDeque::with_capacity(MAX_CHAT_HISTORY),
@@ -498,6 +519,12 @@ impl TableActor {
             TableCmd::AiReply { generation, result } => {
                 self.handle_ai_reply(generation, result);
             }
+            TableCmd::SetVoice { user_id, enabled } => self.handle_set_voice(&user_id, enabled),
+            TableCmd::VoiceSignal {
+                user_id,
+                kind,
+                payload,
+            } => self.handle_voice_signal(&user_id, kind, payload),
             TableCmd::ToggleReady { user_id } => self.handle_ready(&user_id),
             TableCmd::UpdateSettings { user_id, settings } => {
                 self.handle_update_settings(&user_id, settings);
@@ -778,6 +805,12 @@ impl TableActor {
             if let Some(flag) = self.rematch_ready.get_mut(idx) {
                 *flag = false;
             }
+            if let Some(flag) = self.voice.get_mut(idx)
+                && *flag
+            {
+                *flag = false;
+                self.broadcast_table_msg(&ServerMessage::VoiceState { seats: self.voice });
+            }
             removed = true;
         } else if self.watchers.remove(user_id).is_some() {
             removed = true;
@@ -816,6 +849,7 @@ impl TableActor {
         self.seats = [None, self.house_bot_level.map(SeatOccupant::Bot)];
         self.ready = [false, self.house_bot_level.is_some()];
         self.rematch_ready = [false, false];
+        self.voice = [false, false];
         self.chat.clear();
         self.ai_chat.reset(false);
         self.emit_summary();
@@ -978,6 +1012,69 @@ impl TableActor {
             }
             Err(_) => {}
         }
+    }
+
+    fn handle_set_voice(&mut self, user_id: &str, enabled: bool) {
+        let Some(seat_idx) = self.find_human_seat(user_id) else {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.set");
+            return;
+        };
+        let Some(SeatOccupant::Human(client)) = self.seats.get(seat_idx).and_then(|s| s.as_ref())
+        else {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.set");
+            return;
+        };
+        let (is_muted, actor_name) = (client.muted, client.user.name.clone());
+        if is_muted && enabled {
+            self.send_error_to(user_id, ErrorCode::Muted, "voice.set");
+            return;
+        }
+        let opp_is_bot = self
+            .seats
+            .get(1 - seat_idx)
+            .is_some_and(|s| s.as_ref().is_some_and(SeatOccupant::is_bot));
+        if enabled && (self.is_house_bot || opp_is_bot) {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.set");
+            return;
+        }
+        let changed = self.voice.get_mut(seat_idx).is_some_and(|flag| {
+            let diff = *flag != enabled;
+            *flag = enabled;
+            diff
+        });
+        self.broadcast_table_msg(&ServerMessage::VoiceState { seats: self.voice });
+        if changed {
+            let notice = if enabled {
+                format!("🎙️ {actor_name} turned voice chat on.")
+            } else {
+                format!("🎙️ {actor_name} turned voice chat off.")
+            };
+            self.push_system_chat(&notice);
+        }
+    }
+
+    fn handle_voice_signal(&self, user_id: &str, kind: VoiceSignalKindDto, payload: String) {
+        let Some(seat_idx) = self.find_human_seat(user_id) else {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.signal");
+            return;
+        };
+        if payload.is_empty() || payload.len() > MAX_VOICE_SIGNAL_BYTES {
+            self.send_error_to(user_id, ErrorCode::Invalid, "voice.signal");
+            return;
+        }
+        if self.voice != [true, true] {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.signal");
+            return;
+        }
+        let Some(Some(SeatOccupant::Human(peer))) = self.seats.get(1 - seat_idx) else {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "voice.signal");
+            return;
+        };
+        let _ = peer.sink.send_msg(&ServerMessage::VoiceSignal {
+            from: user_id.to_owned(),
+            kind,
+            payload,
+        });
     }
 
     fn handle_ready(&mut self, user_id: &str) {
@@ -1599,6 +1696,12 @@ impl TableActor {
             if let Some(flag) = self.ready.get_mut(idx) {
                 *flag = false;
             }
+            if let Some(flag) = self.voice.get_mut(idx)
+                && *flag
+            {
+                *flag = false;
+                self.broadcast_table_msg(&ServerMessage::VoiceState { seats: self.voice });
+            }
             self.watchers.insert(user_id.to_owned(), client);
             self.emit_presence(user_id, UserStatusDto::Watching, Some(self.id.clone()));
             self.broadcast_update();
@@ -1625,6 +1728,12 @@ impl TableActor {
             }
             if let Some(flag) = self.ready.get_mut(idx) {
                 *flag = false;
+            }
+            if let Some(flag) = self.voice.get_mut(idx)
+                && *flag
+            {
+                *flag = false;
+                self.broadcast_table_msg(&ServerMessage::VoiceState { seats: self.voice });
             }
         } else if let Some(watcher) = self.watchers.remove(target_id) {
             kicked_sink = Some(watcher.sink);
@@ -1813,6 +1922,7 @@ impl TableActor {
             ms_left,
             ai_friend_available: self.hub.ai_friend().is_configured(),
             ai_friend: self.ai_chat.is_enabled(),
+            voice: self.voice,
         }
     }
 
@@ -1847,6 +1957,7 @@ impl TableActor {
             ready: self.ready,
             watchers: self.watcher_dtos(),
             phase: self.phase,
+            voice: self.voice,
         }));
         self.broadcast_table_msg(&msg);
     }

@@ -8,6 +8,7 @@ use crate::chess::{ChessSettingsDto, ChessStateDto};
 use crate::lobby::{
     ChatLineDto, ChatScopeDto, GameOverDto, InviteCloseReasonDto, KickReasonDto, LobbySnapshotDto,
     TableRoleDto, TableSettingsDto, TableSnapshotDto, TableSummaryDto, TableUpdateDto,
+    VoiceSignalKindDto,
 };
 use crate::pool::{PoolBallDto, PoolSettingsDto, PoolShotDto, PoolStateDto};
 
@@ -269,6 +270,20 @@ pub enum ClientMessage {
         /// Desired enabled state.
         enabled: bool,
     },
+    /// Opt in or out of 1-on-1 WebRTC voice chat at the active table (seated humans only).
+    #[serde(rename = "voice.set")]
+    VoiceSet {
+        /// Desired opt-in state.
+        enabled: bool,
+    },
+    /// Relay a WebRTC SDP offer, answer, or ICE candidate to the other seated player.
+    #[serde(rename = "voice.signal")]
+    VoiceSignal {
+        /// Signal type (`offer`, `answer`, or `ice`).
+        kind: VoiceSignalKindDto,
+        /// Serialized SDP string or ICE candidate JSON.
+        payload: String,
+    },
     /// Create a new table in the active lounge and take Seat 1 as host.
     #[serde(rename = "table.create")]
     TableCreate(TableSettingsDto),
@@ -491,6 +506,22 @@ pub enum ServerMessage {
         scope: ChatScopeDto,
         /// Whether AI Friend is currently enabled in this chatroom.
         enabled: bool,
+    },
+    /// Updated 1-on-1 voice chat opt-in flags for Seat 1 and Seat 2 at the active table.
+    #[serde(rename = "voice.state")]
+    VoiceState {
+        /// Opt-in flags for `[seat1, seat2]`.
+        seats: [bool; 2],
+    },
+    /// Relayed WebRTC SDP offer, answer, or ICE candidate from the opposing seated player.
+    #[serde(rename = "voice.signal")]
+    VoiceSignal {
+        /// Sender wire ID.
+        from: String,
+        /// Signal type (`offer`, `answer`, or `ice`).
+        kind: VoiceSignalKindDto,
+        /// Serialized SDP string or ICE candidate JSON.
+        payload: String,
     },
     /// Direct 30-second invite received from another player.
     #[serde(rename = "invite.received")]

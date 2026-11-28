@@ -37,6 +37,7 @@ export class MusicPlayer {
   private audio: HTMLAudioElement | null = null;
   private enabled: boolean;
   private muted: boolean;
+  private ducked = false;
   private volume: number;
   private trackIndex: number;
   private readonly listeners = new Set<() => void>();
@@ -101,6 +102,15 @@ export class MusicPlayer {
     this.syncAudioLevel();
   }
 
+  /** Softly ducks lounge jazz underneath active Table Voice Chat. */
+  public setDucked(ducked: boolean): void {
+    if (this.ducked === ducked) {
+      return;
+    }
+    this.ducked = ducked;
+    this.syncAudioLevel();
+  }
+
   /** Called on user gestures so persisted `musicEnabled: true` starts smoothly past autoplay gates. */
   public unlock(): void {
     if (!this.enabled || this.muted || this.volume <= 0.001) {
@@ -133,7 +143,8 @@ export class MusicPlayer {
     if (this.audio === null) {
       return;
     }
-    const effective = this.muted ? 0 : Math.min(1, this.volume * MUSIC_GAIN_SCALE);
+    const duckScale = this.ducked ? 0.25 : 1;
+    const effective = this.muted ? 0 : Math.min(1, this.volume * MUSIC_GAIN_SCALE * duckScale);
     this.audio.volume = effective;
     if (this.enabled && !this.muted && effective > 0.001) {
       if (this.audio.paused) {
