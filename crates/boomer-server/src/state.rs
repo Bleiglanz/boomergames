@@ -1,5 +1,6 @@
 //! Shared application state injected into `axum` handlers and WebSocket connections.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -56,6 +57,14 @@ pub(crate) struct CachedStatus {
     pub payload: StatusPayload,
 }
 
+/// Per-instance coordination state for the `/improve` public feedback chat (spam guard & AI cooldown).
+#[derive(Debug, Default)]
+pub(crate) struct ImproveChatGuard {
+    pub last_post_by_author: HashMap<String, Instant>,
+    pub ai_in_flight: bool,
+    pub last_ai_reply_at: Option<Instant>,
+}
+
 /// Shared cloneable handle passed to `axum` routes.
 #[derive(Clone)]
 pub struct AppState {
@@ -95,6 +104,7 @@ pub struct AppState {
     maintenance_message: Arc<RwLock<String>>,
     next_guest_num: Arc<AtomicU32>,
     pub(crate) status_cache: Arc<Mutex<Option<CachedStatus>>>,
+    pub(crate) improve_guard: Arc<Mutex<ImproveChatGuard>>,
 }
 
 impl AppState {
@@ -147,6 +157,7 @@ impl AppState {
             maintenance_message: Arc::new(RwLock::new(DEFAULT_MAINTENANCE_MESSAGE.to_owned())),
             next_guest_num: Arc::new(AtomicU32::new(1000)),
             status_cache: Arc::new(Mutex::new(None)),
+            improve_guard: Arc::new(Mutex::new(ImproveChatGuard::default())),
         }
     }
 

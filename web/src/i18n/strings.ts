@@ -234,6 +234,27 @@ export interface Strings {
   readonly drawOfferSent: string;
   readonly rematchWaiting: string;
   readonly opponentDisconnected: string;
+  // /improve feedback & ideas board strings
+  readonly improveLinkLabel: string;
+  readonly improveCalloutTitle: string;
+  readonly improveCalloutDesc: string;
+  readonly improveCalloutCta: string;
+  readonly improvePageTitle: string;
+  readonly improvePageBadge: string;
+  readonly improvePageIntro: string;
+  readonly improveClaudeActive: string;
+  readonly improveClaudeOffline: string;
+  readonly improveNameLabel: string;
+  readonly improveNamePlaceholder: string;
+  readonly improveSignedInHint: string;
+  readonly improveMsgPlaceholder: string;
+  readonly improveSendBtn: string;
+  readonly improveRefreshBtn: string;
+  readonly improveBackHome: string;
+  readonly improveEmpty: string;
+  readonly improveClaudeThinking: string;
+  readonly improveRateLimitErr: string;
+  readonly improveGenericErr: string;
 }
 
 const EN: Strings = {
@@ -469,6 +490,29 @@ const EN: Strings = {
   drawOfferSent: "Draw offer sent — waiting for opponent…",
   rematchWaiting: "Rematch requested — waiting for opponent…",
   opponentDisconnected: "Opponent disconnected — waiting up to 45 s to reconnect…",
+  improveLinkLabel: "Ideas & Feedback",
+  improveCalloutTitle: "💡 Help Improve Boomergames — Ideas, Bugs & New Games",
+  improveCalloutDesc:
+    "Found a glitch, wish for a new game, or have an idea to make Boomergames even better? Join our open feedback chat — Claude participates live, and every timestamped message is saved so Anton can review and build your suggestions!",
+  improveCalloutCta: "Open /improve Feedback Chat →",
+  improvePageTitle: "Improve Boomergames",
+  improvePageBadge: "Ideas & Bug Chat",
+  improvePageIntro:
+    "Tell us what you'd like to improve, report any bugs or glitches you noticed, request new games, or share any wild ideas for Boomergames. Everyone can join in, Claude participates right here in the chat, and every message is saved with a timestamp for Anton to read.",
+  improveClaudeActive: "🤖 Claude is active in this chat and replies to new feedback.",
+  improveClaudeOffline: "Messages are saved permanently for Anton to review.",
+  improveNameLabel: "Your name (optional)",
+  improveNamePlaceholder: "Guest",
+  improveSignedInHint: "Signed in — posting with your Boomergames nickname.",
+  improveMsgPlaceholder:
+    "Share a bug report, new game request, or improvement idea (max 800 chars, Enter to send)…",
+  improveSendBtn: "Post Message",
+  improveRefreshBtn: "↻ Refresh",
+  improveBackHome: "← Back to Games",
+  improveEmpty: "No messages yet — be the first to share an idea or bug report!",
+  improveClaudeThinking: "🤖 Claude is reading your message and writing a reply…",
+  improveRateLimitErr: "Please wait a couple of seconds before posting again.",
+  improveGenericErr: "Could not send message. Please try again.",
 };
 
 const DE: Strings = {
@@ -704,6 +748,29 @@ const DE: Strings = {
   drawOfferSent: "Remis angeboten — warte auf Antwort…",
   rematchWaiting: "Revanche angefragt — warte auf Gegner…",
   opponentDisconnected: "Gegner getrennt — warte bis zu 45 s auf Wiederverbindung…",
+  improveLinkLabel: "Ideen & Feedback",
+  improveCalloutTitle: "💡 Hilf mit, Boomergames zu verbessern — Ideen, Bugs & neue Spiele",
+  improveCalloutDesc:
+    "Einen Fehler gefunden, Lust auf ein neues Spiel oder eine Idee für die Seite? Schreib in unseren offenen Feedback-Chat — Claude diskutiert direkt mit, und jeder Beitrag wird mit Zeitstempel gespeichert, damit Anton alles lesen und umsetzen kann!",
+  improveCalloutCta: "Zum /improve Feedback-Chat →",
+  improvePageTitle: "Boomergames verbessern",
+  improvePageBadge: "Ideen- & Bug-Chat",
+  improvePageIntro:
+    "Schreib uns, was wir verbessern können, welche Fehler oder Glitches dir aufgefallen sind, welche neuen Spiele du dir wünschst oder welche Ideen du für die Seite hast. Alle können mitschreiben, Claude nimmt live am Chat teil, und jede Nachricht wird mit Zeitstempel für Anton gespeichert.",
+  improveClaudeActive: "🤖 Claude ist hier aktiv und antwortet direkt auf neue Beiträge.",
+  improveClaudeOffline: "Alle Nachrichten werden dauerhaft für Anton gespeichert.",
+  improveNameLabel: "Dein Name (optional)",
+  improveNamePlaceholder: "Gast",
+  improveSignedInHint: "Angemeldet — dein Boomergames-Spitzname wird automatisch verwendet.",
+  improveMsgPlaceholder:
+    "Fehler melden, neues Spiel wünschen oder Idee teilen (max. 800 Zeichen, Enter zum Senden)…",
+  improveSendBtn: "Beitrag senden",
+  improveRefreshBtn: "↻ Aktualisieren",
+  improveBackHome: "← Zurück zu den Spielen",
+  improveEmpty: "Noch keine Beiträge — schreib gerne die erste Idee oder Fehlermeldung!",
+  improveClaudeThinking: "🤖 Claude liest deinen Beitrag und schreibt eine Antwort…",
+  improveRateLimitErr: "Bitte warte kurz (2 Sekunden) vor dem nächsten Beitrag.",
+  improveGenericErr: "Beitrag konnte nicht gesendet werden. Bitte erneut versuchen.",
 };
 
 export function getStrings(lang: string): Strings {

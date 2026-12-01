@@ -12,9 +12,9 @@ use crate::auth::{MAX_AVATAR_INDEX, validate_display_name};
 use crate::mapping::{game_kind_from_db, game_kind_to_db};
 use crate::ports::{
     ActivityEventRecord, AdminMatchRecord, AdminRepo, AdminReportRecord, BoxFuture, HealthCheck,
-    HighscoreEntry, MatchHistoryItem, MatchRepo, NewActivityEvent, PlayerStatRecord, PortError,
-    RecordMatchInput, RecordMatchOutcome, RecordedRatingChange, RecordedWinCount, ReportRepo,
-    StatsRepo, UserRecord, UserRepo,
+    HighscoreEntry, ImproveMessageRecord, MatchHistoryItem, MatchRepo, NewActivityEvent,
+    NewImproveMessage, PlayerStatRecord, PortError, RecordMatchInput, RecordMatchOutcome,
+    RecordedRatingChange, RecordedWinCount, ReportRepo, StatsRepo, UserRecord, UserRepo,
 };
 
 /// PostgreSQL adapter implementing all server persistence ports.
@@ -1074,6 +1074,83 @@ impl AdminRepo for PgRepos {
             .execute(&self.pool)
             .await
             .map_err(|e| PortError::Unavailable(e.to_string()))?;
+            Ok(())
+        })
+    }
+
+    fn insert_improve_message(
+        &self,
+        msg: NewImproveMessage,
+    ) -> BoxFuture<'_, Result<ImproveMessageRecord, PortError>> {
+        Box::pin(async move {
+            let map_err = |e: sqlx::Error| PortError::Unavailable(e.to_string());
+            let row = sqlx::query(
+                "INSERT INTO improve_messages (author_user_id, author_name, is_ai, message) \
+                 VALUES ($1, $2, $3, $4) \
+                 RETURNING id, author_user_id, author_name, is_ai, message, created_at",
+            )
+            .bind(msg.author_user_id)
+            .bind(msg.author_name)
+            .bind(msg.is_ai)
+            .bind(msg.message)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_err)?;
+
+            Ok(ImproveMessageRecord {
+                id: row.try_get("id").map_err(map_err)?,
+                author_user_id: row.try_get("author_user_id").map_err(map_err)?,
+                author_name: row.try_get("author_name").map_err(map_err)?,
+                is_ai: row.try_get("is_ai").map_err(map_err)?,
+                message: row.try_get("message").map_err(map_err)?,
+                created_at: row.try_get("created_at").map_err(map_err)?,
+            })
+        })
+    }
+
+    fn list_improve_messages(
+        &self,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<ImproveMessageRecord>, PortError>> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(200);
+        Box::pin(async move {
+            let map_err = |e: sqlx::Error| PortError::Unavailable(e.to_string());
+            let rows = sqlx::query(
+                "SELECT id, author_user_id, author_name, is_ai, message, created_at \
+                 FROM improve_messages \
+                 ORDER BY created_at DESC, id DESC \
+                 LIMIT $1",
+            )
+            .bind(limit_i64)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_err)?;
+
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows {
+                out.push(ImproveMessageRecord {
+                    id: row.try_get("id").map_err(map_err)?,
+                    author_user_id: row.try_get("author_user_id").map_err(map_err)?,
+                    author_name: row.try_get("author_name").map_err(map_err)?,
+                    is_ai: row.try_get("is_ai").map_err(map_err)?,
+                    message: row.try_get("message").map_err(map_err)?,
+                    created_at: row.try_get("created_at").map_err(map_err)?,
+                });
+            }
+            Ok(out)
+        })
+    }
+
+    fn delete_improve_message(&self, id: i64) -> BoxFuture<'_, Result<(), PortError>> {
+        Box::pin(async move {
+            let res = sqlx::query("DELETE FROM improve_messages WHERE id = $1")
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| PortError::Unavailable(e.to_string()))?;
+            if res.rows_affected() == 0 {
+                return Err(PortError::NotFound);
+            }
             Ok(())
         })
     }

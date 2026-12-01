@@ -4,6 +4,8 @@
  * Google-authenticated `boomer_session_token_v1` in `localStorage`).
  */
 
+import { appendChatTextWithKatex } from "./chat_math.js";
+
 interface GoogleCredentialResponse {
   readonly credential?: string;
 }
@@ -85,6 +87,15 @@ interface AdminReport {
   readonly resolvedAt: string | null;
 }
 
+interface AdminImproveMessage {
+  readonly id: number;
+  readonly authorUserId: number | null;
+  readonly authorName: string;
+  readonly isAi: boolean;
+  readonly message: string;
+  readonly createdAt: string;
+}
+
 interface AdminOverview {
   readonly adminEmail: string;
   readonly server: {
@@ -100,6 +111,7 @@ interface AdminOverview {
     readonly totalUsers: number;
     readonly totalMatches: number;
     readonly openReports: number;
+    readonly improveUserMessages: number;
   };
   readonly rooms: readonly {
     readonly id: string;
@@ -123,6 +135,7 @@ interface AdminOverview {
   readonly activity: readonly AdminActivity[];
   readonly recentMatches: readonly AdminMatch[];
   readonly reports: readonly AdminReport[];
+  readonly improveMessages: readonly AdminImproveMessage[];
   readonly aiFriend: {
     readonly configured: boolean;
     readonly model: string;
@@ -135,8 +148,9 @@ interface AdminOverview {
   };
 }
 
-type AdminTab = "overview" | "users" | "activity" | "matches" | "ai";
+type AdminTab = "overview" | "users" | "activity" | "matches" | "improve" | "ai";
 type ActivityFilter = "all" | "logins" | "anonymous" | "offline" | "admin";
+type ImproveFilter = "all" | "users" | "ai";
 
 const ADMIN_TOKEN_KEY = "boomer_admin_token_v1";
 const SESSION_TOKEN_KEY = "boomer_session_token_v1";
@@ -281,6 +295,8 @@ export function mountAdminPage(root: HTMLElement): void {
   let activeTab: AdminTab = "overview";
   let userFilter = "";
   let activityFilter: ActivityFilter = "all";
+  let improveFilter: ImproveFilter = "all";
+  let improveSearch = "";
   let statusNotice: { readonly kind: "ok" | "error"; readonly text: string } | null = null;
   let gateError: string | null = null;
   let loading = true;
@@ -1039,6 +1055,146 @@ export function mountAdminPage(root: HTMLElement): void {
     return panel;
   };
 
+  const renderImproveTab = (data: AdminOverview): HTMLElement => {
+    const panel = el("section", "lounge-panel");
+    const head = el("div", "panel-heading-row");
+    head.append(
+      el(
+        "h2",
+        "",
+        `/improve Feedback & Ideas Chat (${data.server.improveUserMessages} user messages / ${data.improveMessages.length} total)`,
+      ),
+      makeBtn(
+        "Open /improve ↗",
+        () => {
+          window.open("/improve", "_blank", "noopener");
+        },
+        { small: true },
+      ),
+    );
+    panel.append(head);
+
+    const filterRow = el("div", "control-row");
+    const filterOpts: readonly [ImproveFilter, string][] = [
+      ["all", `All (${data.improveMessages.length})`],
+      ["users", `Users Only (${data.server.improveUserMessages})`],
+      ["ai", `Claude Only (${data.improveMessages.length - data.server.improveUserMessages})`],
+    ];
+    for (const [id, label] of filterOpts) {
+      filterRow.append(
+        makeBtn(
+          label,
+          () => {
+            improveFilter = id;
+            render();
+          },
+          { active: improveFilter === id, small: true },
+        ),
+      );
+    }
+
+    const searchInput = el("input", "classic-input admin-search");
+    searchInput.type = "search";
+    searchInput.placeholder = "Filter by author or message text…";
+    searchInput.value = improveSearch;
+    searchInput.addEventListener("input", () => {
+      improveSearch = searchInput.value;
+      render();
+      const refreshed = root.querySelector<HTMLInputElement>(".admin-search");
+      if (refreshed !== null) {
+        refreshed.focus();
+        refreshed.setSelectionRange(improveSearch.length, improveSearch.length);
+      }
+    });
+    filterRow.append(searchInput);
+    panel.append(filterRow);
+
+    const q = improveSearch.trim().toLowerCase();
+    const filtered = data.improveMessages.filter((m) => {
+      if (improveFilter === "users" && m.isAi) {
+        return false;
+      }
+      if (improveFilter === "ai" && !m.isAi) {
+        return false;
+      }
+      if (q !== "") {
+        return (
+          m.authorName.toLowerCase().includes(q) || m.message.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      panel.append(el("p", "lounge-empty", "No /improve messages match this filter."));
+      return panel;
+    }
+
+    const wrap = el("div", "admin-table-wrap");
+    const tbl = el("table", "admin-table");
+    tbl.innerHTML =
+      "<thead><tr><th>Timestamp</th><th>Author</th><th>Message</th><th>Action</th></tr></thead>";
+    const tb = document.createElement("tbody");
+
+    for (const row of filtered) {
+      const tr = document.createElement("tr");
+      if (row.isAi) {
+        tr.className = "chat-ai-line";
+      }
+
+      const tdTs = el("td", "admin-mono", formatDateTime(row.createdAt));
+
+      const tdAuthor = document.createElement("td");
+      tdAuthor.append(
+        el("strong", "", row.isAi ? `🤖 ${row.authorName}` : row.authorName),
+        document.createElement("br"),
+        el(
+          "span",
+          row.isAi ? "admin-badge admin-badge-warn" : "admin-badge admin-badge-ok",
+          row.isAi
+            ? "Claude AI"
+            : row.authorUserId !== null
+              ? `User #${row.authorUserId}`
+              : "Guest",
+        ),
+      );
+
+      const tdMsg = document.createElement("td");
+      const lines = row.message.split("\n");
+      lines.forEach((line, idx) => {
+        if (idx > 0) {
+          tdMsg.append(document.createElement("br"));
+        }
+        appendChatTextWithKatex(tdMsg, line);
+      });
+
+      const tdAction = document.createElement("td");
+      tdAction.append(
+        makeBtn(
+          "Delete",
+          () => {
+            if (window.confirm(`Delete /improve message #${row.id} by ${row.authorName}?`)) {
+              void postAction(
+                "/antonadmin/api/improve/delete",
+                { messageId: row.id },
+                `Deleted /improve message #${row.id}.`,
+              );
+            }
+          },
+          { small: true },
+        ),
+      );
+
+      tr.append(tdTs, tdAuthor, tdMsg, tdAction);
+      tb.append(tr);
+    }
+
+    tbl.append(tb);
+    wrap.append(tbl);
+    panel.append(wrap);
+    return panel;
+  };
+
   const render = (): void => {
     if (overview === null) {
       renderGate();
@@ -1107,6 +1263,7 @@ export function mountAdminPage(root: HTMLElement): void {
       ["Registered Users", String(data.server.totalUsers)],
       ["Total Matches", String(data.server.totalMatches)],
       ["Open Reports", String(data.server.openReports)],
+      ["Improve Ideas", String(data.server.improveUserMessages)],
       [
         "AI Friend Calls",
         data.aiFriend.configured ? `${data.aiFriend.callsUsed} / ${data.aiFriend.maxCalls}` : "Off",
@@ -1126,6 +1283,7 @@ export function mountAdminPage(root: HTMLElement): void {
       ["users", `Users (${data.users.length})`],
       ["activity", `Logins & Plays (${data.activity.length})`],
       ["matches", `Matches & Reports (${data.server.openReports})`],
+      ["improve", `Ideas (/improve: ${data.server.improveUserMessages})`],
       ["ai", "AI Friend"],
     ];
     for (const [id, label] of tabDefs) {
@@ -1154,6 +1312,9 @@ export function mountAdminPage(root: HTMLElement): void {
         break;
       case "matches":
         main.append(renderMatchesReportsTab(data));
+        break;
+      case "improve":
+        main.append(renderImproveTab(data));
         break;
       case "ai":
         main.append(renderAiTab(data));

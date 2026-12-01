@@ -23,8 +23,8 @@ use crate::actors::table_actor::TableCmd;
 use crate::auth::{ADMIN_EMAIL, ADMIN_TOKEN_TTL_SECS, AuthProvider};
 use crate::mapping::{format_user_id, game_kind_to_db, parse_user_id};
 use crate::ports::{
-    ActivityEventRecord, AdminMatchRecord, AdminReportRecord, AiFriendAdminInfo, NewActivityEvent,
-    PlayerStatRecord, UserRecord,
+    ActivityEventRecord, AdminMatchRecord, AdminReportRecord, AiFriendAdminInfo,
+    ImproveMessageRecord, NewActivityEvent, PlayerStatRecord, UserRecord,
 };
 use crate::state::AppState;
 
@@ -203,6 +203,7 @@ struct AdminServerStats {
     total_users: usize,
     total_matches: u64,
     open_reports: usize,
+    improve_user_messages: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -306,6 +307,17 @@ struct AdminAiFriendDto {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct AdminImproveMessageDto {
+    id: i64,
+    author_user_id: Option<i64>,
+    author_name: String,
+    is_ai: bool,
+    message: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AdminOverviewResponse {
     admin_email: String,
     server: AdminServerStats,
@@ -316,6 +328,7 @@ struct AdminOverviewResponse {
     activity: Vec<AdminActivityDto>,
     recent_matches: Vec<AdminMatchDto>,
     reports: Vec<AdminReportDto>,
+    improve_messages: Vec<AdminImproveMessageDto>,
     ai_friend: AdminAiFriendDto,
 }
 
@@ -342,6 +355,11 @@ pub async fn admin_overview_handler(
         .unwrap_or_default();
     let total_matches = state.matches.total_matches().await.unwrap_or(0);
     let reports_raw = state.reports.list_reports(100).await.unwrap_or_default();
+    let improve_raw = state
+        .admin
+        .list_improve_messages(300)
+        .await
+        .unwrap_or_default();
     let ai_info = state.ai_friend.admin_info().await;
 
     let mut stats_by_user: HashMap<i64, Vec<PlayerStatRecord>> = HashMap::new();
@@ -358,6 +376,7 @@ pub async fn admin_overview_handler(
         .iter()
         .filter(|r| r.resolved_at.is_none())
         .count();
+    let improve_user_messages = improve_raw.iter().filter(|m| !m.is_ai).count();
 
     let resp = AdminOverviewResponse {
         admin_email: principal.email,
@@ -374,6 +393,7 @@ pub async fn admin_overview_handler(
             total_users: users.len(),
             total_matches,
             open_reports,
+            improve_user_messages,
         },
         rooms: state.hub.list_rooms(),
         active_tables: state
@@ -387,6 +407,7 @@ pub async fn admin_overview_handler(
         activity: activity_raw.into_iter().map(map_activity_dto).collect(),
         recent_matches: matches_raw.into_iter().map(map_match_dto).collect(),
         reports: reports_raw.into_iter().map(map_report_dto).collect(),
+        improve_messages: improve_raw.into_iter().map(map_improve_dto).collect(),
         ai_friend: map_ai_dto(ai_info),
     };
 
@@ -986,6 +1007,56 @@ pub async fn admin_ai_prompt_handler(
             Json(serde_json::json!({ "error": err.to_string() })),
         )
             .into_response(),
+    }
+}
+
+/// Request body for `POST /antonadmin/api/improve/delete`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminDeleteImproveRequest {
+    /// Primary key of the `/improve` message row to delete.
+    pub message_id: i64,
+}
+
+/// `POST /antonadmin/api/improve/delete` — deletes a single `/improve` feedback message row.
+pub async fn admin_delete_improve_handler(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<AdminDeleteImproveRequest>,
+) -> impl IntoResponse {
+    let principal = match require_admin(&headers, &state).await {
+        Ok(p) => p,
+        Err(code) => {
+            return (code, Json(serde_json::json!({ "error": "forbidden" }))).into_response();
+        }
+    };
+    if state
+        .admin
+        .delete_improve_message(req.message_id)
+        .await
+        .is_err()
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    state.record_activity_async(NewActivityEvent {
+        event_type: "admin_action".to_owned(),
+        actor_user_id: principal.user_id,
+        actor_label: principal.email,
+        auth_provider: Some("google".to_owned()),
+        game: None,
+        details: Some(format!("deleted /improve message #{}", req.message_id)),
+    });
+    (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+}
+
+fn map_improve_dto(r: ImproveMessageRecord) -> AdminImproveMessageDto {
+    AdminImproveMessageDto {
+        id: r.id,
+        author_user_id: r.author_user_id,
+        author_name: r.author_name,
+        is_ai: r.is_ai,
+        message: r.message,
+        created_at: r.created_at,
     }
 }
 

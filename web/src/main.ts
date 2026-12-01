@@ -15,6 +15,7 @@ import { loadPrefs, savePrefs, THEME_IDS, type ThemeId, type UserPrefs } from ".
 import { StageRenderer } from "./render/renderer.js";
 import { mountAdminPage } from "./ui/admin.js";
 import { appendChatTextWithKatex } from "./ui/chat_math.js";
+import { mountImprovePage } from "./ui/improve.js";
 import { LobbyController } from "./ui/lobby.js";
 import { buildVoiceBar, type VoiceBarWidget } from "./ui/voice_bar.js";
 import {
@@ -372,6 +373,17 @@ async function bootstrap(): Promise<void> {
     window.location.pathname === "/antonadmin/"
   ) {
     mountAdminPage(root);
+    return;
+  }
+
+  if (
+    window.location.pathname === "/improve" ||
+    window.location.pathname === "/improve/"
+  ) {
+    mountImprovePage(root, prefs.lang, (nextLang) => {
+      prefs = { ...prefs, lang: nextLang };
+      savePrefs(prefs);
+    });
     return;
   }
 
@@ -1204,6 +1216,9 @@ async function bootstrap(): Promise<void> {
     footerText.textContent = s.footerNote;
     const footerLinks = document.createElement("span");
     footerLinks.className = "footer-links";
+    const improveAnchor = document.createElement("a");
+    improveAnchor.href = "/improve";
+    improveAnchor.textContent = s.improveLinkLabel;
     const aboutAnchor = document.createElement("a");
     aboutAnchor.href = "/impressum";
     aboutAnchor.target = "_blank";
@@ -1214,7 +1229,13 @@ async function bootstrap(): Promise<void> {
     privacyAnchor.target = "_blank";
     privacyAnchor.rel = "noopener";
     privacyAnchor.textContent = s.privacyLink;
-    footerLinks.append(aboutAnchor, document.createTextNode("·"), privacyAnchor);
+    footerLinks.append(
+      improveAnchor,
+      document.createTextNode("·"),
+      aboutAnchor,
+      document.createTextNode("·"),
+      privacyAnchor,
+    );
     footerMainRow.append(footerText, footerLinks);
 
     const makeExternalLink = (href: string, label: string): HTMLAnchorElement => {
@@ -2623,6 +2644,9 @@ function renderChessHud(
 }
 
 function renderHome(s: Strings, dispatch: (input: UiInput) => void): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "home-stack";
+
   const grid = document.createElement("div");
   grid.className = "home-grid";
 
@@ -2677,7 +2701,20 @@ function renderHome(s: Strings, dispatch: (input: UiInput) => void): HTMLElement
     { kind: "vs_bot", level: "hard" },
   ]);
 
-  return grid;
+  const improveCallout = document.createElement("section");
+  improveCallout.className = "improve-callout";
+  const improveHeading = document.createElement("h2");
+  improveHeading.textContent = s.improveCalloutTitle;
+  const improveDesc = document.createElement("p");
+  improveDesc.textContent = s.improveCalloutDesc;
+  const improveLink = document.createElement("a");
+  improveLink.href = "/improve";
+  improveLink.className = "classic-btn primary improve-callout-link";
+  improveLink.textContent = s.improveCalloutCta;
+  improveCallout.append(improveHeading, improveDesc, improveLink);
+
+  wrap.append(grid, improveCallout);
+  return wrap;
 }
 
 void bootstrap();

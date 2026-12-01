@@ -13,10 +13,10 @@ use chrono::{DateTime, Utc};
 use crate::auth::{MAX_AVATAR_INDEX, validate_display_name};
 use crate::ports::{
     ActivityEventRecord, AdminMatchRecord, AdminRepo, AdminReportRecord, BoxFuture,
-    GoogleTokenVerifier, HealthCheck, HighscoreEntry, MailSender, MatchHistoryItem, MatchRepo,
-    NewActivityEvent, PlayerStatRecord, PortError, RecordMatchInput, RecordMatchOutcome,
-    RecordedRatingChange, RecordedWinCount, ReportRepo, StatsRepo, UserRecord, UserRepo,
-    VerifiedGoogleUser,
+    GoogleTokenVerifier, HealthCheck, HighscoreEntry, ImproveMessageRecord, MailSender,
+    MatchHistoryItem, MatchRepo, NewActivityEvent, NewImproveMessage, PlayerStatRecord, PortError,
+    RecordMatchInput, RecordMatchOutcome, RecordedRatingChange, RecordedWinCount, ReportRepo,
+    StatsRepo, UserRecord, UserRepo, VerifiedGoogleUser,
 };
 
 #[derive(Debug, Default)]
@@ -26,6 +26,7 @@ struct MemData {
     matches: Vec<StoredMatch>,
     reports: Vec<AdminReportRecord>,
     activity: Vec<ActivityEventRecord>,
+    improve_messages: Vec<ImproveMessageRecord>,
     settings: BTreeMap<String, String>,
 }
 
@@ -61,6 +62,7 @@ pub struct MemoryRepos {
     next_match_id: AtomicI64,
     next_report_id: AtomicI64,
     next_activity_id: AtomicI64,
+    next_improve_id: AtomicI64,
     healthy: AtomicBool,
 }
 
@@ -80,6 +82,7 @@ impl MemoryRepos {
             next_match_id: AtomicI64::new(1),
             next_report_id: AtomicI64::new(1),
             next_activity_id: AtomicI64::new(1),
+            next_improve_id: AtomicI64::new(1),
             healthy: AtomicBool::new(true),
         }
     }
@@ -935,6 +938,63 @@ impl AdminRepo for MemoryRepos {
                 .lock()
                 .map_err(|_| PortError::Unavailable("lock poisoned".to_owned()))?;
             guard.settings.insert(key, value);
+            Ok(())
+        })
+    }
+
+    fn insert_improve_message(
+        &self,
+        msg: NewImproveMessage,
+    ) -> BoxFuture<'_, Result<ImproveMessageRecord, PortError>> {
+        Box::pin(async move {
+            let id = self.next_improve_id.fetch_add(1, Ordering::Relaxed);
+            let mut guard = self
+                .data
+                .lock()
+                .map_err(|_| PortError::Unavailable("lock poisoned".to_owned()))?;
+            let record = ImproveMessageRecord {
+                id,
+                author_user_id: msg.author_user_id,
+                author_name: msg.author_name,
+                is_ai: msg.is_ai,
+                message: msg.message,
+                created_at: Utc::now(),
+            };
+            guard.improve_messages.push(record.clone());
+            Ok(record)
+        })
+    }
+
+    fn list_improve_messages(
+        &self,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<ImproveMessageRecord>, PortError>> {
+        Box::pin(async move {
+            let guard = self
+                .data
+                .lock()
+                .map_err(|_| PortError::Unavailable("lock poisoned".to_owned()))?;
+            Ok(guard
+                .improve_messages
+                .iter()
+                .rev()
+                .take(limit)
+                .cloned()
+                .collect())
+        })
+    }
+
+    fn delete_improve_message(&self, id: i64) -> BoxFuture<'_, Result<(), PortError>> {
+        Box::pin(async move {
+            let mut guard = self
+                .data
+                .lock()
+                .map_err(|_| PortError::Unavailable("lock poisoned".to_owned()))?;
+            let before = guard.improve_messages.len();
+            guard.improve_messages.retain(|m| m.id != id);
+            if guard.improve_messages.len() == before {
+                return Err(PortError::NotFound);
+            }
             Ok(())
         })
     }

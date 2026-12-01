@@ -21,10 +21,11 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use crate::adapters::admin::{
     admin_ai_prompt_handler, admin_ai_reset_handler, admin_auth_google_handler,
     admin_ban_user_handler, admin_broadcast_handler, admin_close_table_handler,
-    admin_delete_user_handler, admin_maintenance_handler, admin_moderator_handler,
-    admin_mute_user_handler, admin_overview_handler, admin_resolve_report_handler,
-    offline_play_telemetry_handler,
+    admin_delete_improve_handler, admin_delete_user_handler, admin_maintenance_handler,
+    admin_moderator_handler, admin_mute_user_handler, admin_overview_handler,
+    admin_resolve_report_handler, offline_play_telemetry_handler,
 };
+use crate::adapters::improve::{improve_list_handler, improve_post_handler};
 use crate::adapters::ws::ws_upgrade_handler;
 use crate::state::{AppState, CachedStatus, StatusPayload};
 
@@ -198,10 +199,6 @@ pub fn build_router(state: AppState) -> Router {
                 maintenance_gate,
             ));
 
-    // Dedicated `/antonadmin` SPA shell route that stays reachable during Maintenance Mode
-    // so the Google-authenticated admin can always log in and resume the site.
-    let admin_page_service = ServeFile::new(index_file);
-
     let csp_header = HeaderValue::from_static(STRICT_CSP);
 
     Router::new()
@@ -212,9 +209,43 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ws", get(ws_upgrade_handler))
         .route("/api/voice/ice", get(voice_ice_handler))
         .route(
+            "/api/improve/messages",
+            get(improve_list_handler).post(improve_post_handler),
+        )
+        .route(
             "/api/telemetry/offline",
             post(offline_play_telemetry_handler),
         )
+        .merge(build_admin_router(index_file))
+        .merge(assets_service)
+        .merge(audio_service)
+        .merge(stockfish_service)
+        .merge(spa_router)
+        .layer(SetResponseHeaderLayer::if_not_present(
+            CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            CONTENT_SECURITY_POLICY,
+            csp_header,
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(PERMISSIONS_POLICY),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(CompressionLayer::new())
+        .with_state(state)
+}
+
+/// Dedicated `/antonadmin` SPA shell + API routes that stay reachable during Maintenance Mode
+/// so the Google-authenticated admin can always log in and resume the site.
+fn build_admin_router(index_file: PathBuf) -> Router<AppState> {
+    let admin_page_service = ServeFile::new(index_file);
+    Router::new()
         .route_service("/antonadmin", admin_page_service.clone())
         .route_service("/antonadmin/", admin_page_service)
         .route(
@@ -247,28 +278,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/antonadmin/api/ai/reset", post(admin_ai_reset_handler))
         .route("/antonadmin/api/ai/prompt", post(admin_ai_prompt_handler))
-        .merge(assets_service)
-        .merge(audio_service)
-        .merge(stockfish_service)
-        .merge(spa_router)
-        .layer(SetResponseHeaderLayer::if_not_present(
-            CACHE_CONTROL,
-            HeaderValue::from_static("no-cache"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            CONTENT_SECURITY_POLICY,
-            csp_header,
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            HeaderName::from_static("permissions-policy"),
-            HeaderValue::from_static(PERMISSIONS_POLICY),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        ))
-        .layer(CompressionLayer::new())
-        .with_state(state)
+        .route(
+            "/antonadmin/api/improve/delete",
+            post(admin_delete_improve_handler),
+        )
 }
 
 async fn maintenance_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {

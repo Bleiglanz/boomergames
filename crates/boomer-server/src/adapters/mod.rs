@@ -5,6 +5,7 @@ pub mod anthropic;
 pub mod db;
 pub mod google;
 pub mod http;
+pub mod improve;
 pub mod mail;
 pub mod memory;
 pub mod ws;
