@@ -259,7 +259,7 @@ async fn guest_reconnect_preserves_identity() {
             assert_eq!(mode, SessionKindDto::Remote);
             assert!(me.guest);
             assert!(me.name.starts_with("Guest_"));
-            assert_eq!(rooms.len(), 3);
+            assert_eq!(rooms.len(), 4);
             (me.id, tok)
         }
         other => panic!("unexpected welcome: {other:?}"),

@@ -1065,7 +1065,7 @@ fn map_improve_dto(r: ImproveMessageRecord) -> AdminImproveMessageDto {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflinePlayTelemetryRequest {
-    /// `"pool"`, `"checkers"`, or `"chess"`.
+    /// `"pool"`, `"checkers"`, `"chess"`, or `"backgammon"`.
     pub game: String,
     /// `"hotseat"`, `"vs_bot"`, or `"free_practice"`.
     pub mode: String,
@@ -1080,7 +1080,7 @@ pub async fn offline_play_telemetry_handler(
     Json(req): Json<OfflinePlayTelemetryRequest>,
 ) -> impl IntoResponse {
     let game = match req.game.as_str() {
-        "pool" | "checkers" | "chess" => req.game,
+        "pool" | "checkers" | "chess" | "backgammon" => req.game,
         _ => return StatusCode::BAD_REQUEST,
     };
     let mode = match req.mode.as_str() {

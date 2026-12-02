@@ -103,6 +103,9 @@ function gameTitle(game: GameKindDto, s: Strings): string {
   if (game === "chess") {
     return s.chessTitle;
   }
+  if (game === "backgammon") {
+    return s.backgammonTitle;
+  }
   return s.checkersTitle;
 }
 
@@ -1193,6 +1196,14 @@ export class LobbyController {
         { active: this.highscoresGame === "chess", small: true },
       ),
       makeBtn(
+        s.backgammonTitle,
+        () => {
+          this.highscoresGame = "backgammon";
+          this.session.fetchHighscores("backgammon", false);
+        },
+        { active: this.highscoresGame === "backgammon", small: true },
+      ),
+      makeBtn(
         s.loungeFindMe,
         () => this.session.fetchHighscores(this.highscoresGame, true),
         { small: true },
@@ -1268,7 +1279,7 @@ export class LobbyController {
       statsHeading.textContent = s.loungeProfileStats;
       const statsGrid = document.createElement("div");
       statsGrid.className = "profile-stats-grid";
-      const gameOrder: readonly GameKindDto[] = ["pool", "checkers", "chess"];
+      const gameOrder: readonly GameKindDto[] = ["pool", "checkers", "chess", "backgammon"];
       for (const gk of gameOrder) {
         const st = profile.stats.find((x) => x.game === gk);
         const card = document.createElement("div");
@@ -1298,7 +1309,14 @@ export class LobbyController {
         for (const m of profile.last) {
           const row = document.createElement("div");
           row.className = "move-row profile-match-row";
-          const gameLabel = m.game === "pool" ? "🎱" : m.game === "chess" ? "♔" : "♟️";
+          const gameLabel =
+            m.game === "pool"
+              ? "🎱"
+              : m.game === "chess"
+                ? "♔"
+                : m.game === "backgammon"
+                  ? "🎲"
+                  : "♟️";
           const resBadge = m.result === "win" ? "W" : m.result === "loss" ? "L" : "D";
           const dateStr = new Date(m.ts).toLocaleDateString();
           row.textContent = `${gameLabel} [${resBadge}] vs ${m.opp} · ${dateStr}`;

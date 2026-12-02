@@ -196,6 +196,7 @@ pub const fn game_context_name(game: GameKindDto) -> &'static str {
         GameKindDto::Pool => "8-Ball Pool",
         GameKindDto::Checkers => "Checkers",
         GameKindDto::Chess => "Chess",
+        GameKindDto::Backgammon => "Backgammon",
     }
 }
 

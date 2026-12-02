@@ -645,3 +645,105 @@ async fn rated_chess_scholars_mate_updates_elo_and_highscores() {
     assert_eq!(rows[0].id, white_id);
     assert_eq!(rows[0].wins, 1);
 }
+
+#[tokio::test]
+async fn online_backgammon_house_bot_turn_and_bot_reply_work() {
+    use boomer_domain::backgammon::{
+        BackgammonBoard, BackgammonColor, BackgammonStep, generate_unique_turns,
+    };
+    use boomer_protocol::BackgammonStepDto;
+
+    let srv = spawn_server().await;
+    let (mut player, _) = connect_registered(&srv, "bg@example.com", "backgammon-social-1").await;
+
+    send_msg(
+        &mut player,
+        &ClientMessage::LobbyJoin {
+            room: "backgammon-social-1".to_owned(),
+        },
+    )
+    .await;
+    let lobby = recv_until(&mut player, |m| match m {
+        ServerMessage::LobbySnapshot(s) => Some(s),
+        _ => None,
+    })
+    .await;
+    let bot_tables: Vec<_> = lobby
+        .tables
+        .iter()
+        .filter(|t| t.seats[1].as_ref().is_some_and(|s| s.bot))
+        .collect();
+    assert_eq!(bot_tables.len(), 3);
+    let easy_table_id = bot_tables[0].id.clone();
+
+    send_msg(
+        &mut player,
+        &ClientMessage::TableJoin {
+            table_id: easy_table_id,
+            role: TableRoleDto::Player,
+        },
+    )
+    .await;
+    let _ = recv_until(&mut player, |m| match m {
+        ServerMessage::TableSnapshot(s) => Some(s),
+        _ => None,
+    })
+    .await;
+    send_msg(&mut player, &ClientMessage::Ready {}).await;
+
+    let start_snap = recv_until(&mut player, |m| match m {
+        ServerMessage::BackgammonSnapshot { state } => Some(state),
+        _ => None,
+    })
+    .await;
+    assert_eq!(start_snap.turn_number, 1);
+    assert_eq!(start_snap.pips, [167, 167]);
+
+    // Compute a valid complete turn for White's opening roll and send `backgammon.move`.
+    let mut board = BackgammonBoard::starting(BackgammonColor::White);
+    for (idx, &val) in start_snap.points.iter().enumerate() {
+        board.points[idx] = val;
+    }
+    let turns = generate_unique_turns(&board, start_snap.dice);
+    assert_ne!(turns.len(), 0);
+    let chosen_steps: Vec<BackgammonStepDto> = turns[0]
+        .0
+        .steps
+        .iter()
+        .map(
+            |&BackgammonStep {
+                 from,
+                 to,
+                 die,
+                 is_hit,
+             }| BackgammonStepDto {
+                from,
+                to,
+                die,
+                is_hit,
+            },
+        )
+        .collect();
+
+    send_msg(
+        &mut player,
+        &ClientMessage::BackgammonMove {
+            turn: start_snap.turn_number,
+            steps: chosen_steps,
+        },
+    )
+    .await;
+
+    // Wait for House Bot to play its reply and return the turn back to Seat 1 (or finish).
+    let after_bot = recv_until(&mut player, |m| match m {
+        ServerMessage::BackgammonSnapshot { state }
+            if state.moves.len() >= 2 && !state.bot_thinking =>
+        {
+            Some(state)
+        }
+        ServerMessage::Error { code, re } => panic!("backgammon error: {code:?} ({re})"),
+        _ => None,
+    })
+    .await;
+    assert!(after_bot.moves.len() >= 2);
+}

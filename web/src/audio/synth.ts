@@ -181,6 +181,19 @@ export class SoundSynth {
         this.playTone(ctx, dest, now + 0.25, "triangle", 1046.5, 1046.5, 0.2, 0.11);
         break;
       }
+      case "dice_roll": {
+        // Crisp wooden dice tumble & settle on baize felt (4 rapid organic taps)
+        const offsets = [0, 0.048, 0.098, 0.142];
+        const gains = [0.16, 0.14, 0.11, 0.08];
+        for (let i = 0; i < offsets.length; i += 1) {
+          const dt = offsets[i] ?? 0;
+          const g = gains[i] ?? 0.1;
+          const pitch = (1150 + i * 190) * (0.94 + Math.random() * 0.12);
+          this.playTone(ctx, dest, now + dt, "triangle", pitch, pitch * 0.65, 0.024, g);
+          this.playNoise(ctx, dest, now + dt, 0.014, "bandpass", 2800 + i * 220, 2.4, g * 0.9);
+        }
+        break;
+      }
       case "clock_warn": {
         // Crisp mechanical tournament clock tick
         this.playTone(ctx, dest, now, "sine", 1040, 980, 0.032, 0.12);

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{HighscoreRowDto, ProfileGameStatDto, ProfileMatchDto, RoomSummaryDto, UserDto};
+use crate::backgammon::{BackgammonSettingsDto, BackgammonStateDto, BackgammonStepDto};
 use crate::checkers::{CheckersSettingsDto, CheckersStateDto};
 use crate::chess::{ChessSettingsDto, ChessStateDto};
 use crate::lobby::{
@@ -25,6 +26,8 @@ pub enum GameKindDto {
     Pool,
     /// Standard FIDE Chess.
     Chess,
+    /// Standard Backgammon.
+    Backgammon,
 }
 
 /// Wire representation of a player seat (`1` or `2`).
@@ -157,6 +160,20 @@ pub enum ClientMessage {
     ChessSettings {
         /// Updated clock settings.
         settings: ChessSettingsDto,
+    },
+    /// Submit an atomic Backgammon turn (0..=4 ordered die-steps).
+    #[serde(rename = "backgammon.move")]
+    BackgammonMove {
+        /// Expected turn number.
+        turn: u32,
+        /// Ordered sequence of checker steps consuming the rolled dice.
+        steps: Vec<BackgammonStepDto>,
+    },
+    /// Update Backgammon clock settings (applies immediately to a fresh match).
+    #[serde(rename = "backgammon.settings")]
+    BackgammonSettings {
+        /// Updated clock settings.
+        settings: BackgammonSettingsDto,
     },
     /// Submit a Pool shot.
     #[serde(rename = "pool.shoot")]
@@ -625,6 +642,12 @@ pub enum ServerMessage {
     ChessSnapshot {
         /// Complete Chess state.
         state: ChessStateDto,
+    },
+    /// Authoritative Backgammon state snapshot.
+    #[serde(rename = "backgammon.snapshot")]
+    BackgammonSnapshot {
+        /// Complete Backgammon state.
+        state: BackgammonStateDto,
     },
     /// Authoritative Pool state snapshot (join, reconnect, placement, clock, or rematch).
     #[serde(rename = "pool.snapshot")]

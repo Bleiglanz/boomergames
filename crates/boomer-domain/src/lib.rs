@@ -14,6 +14,7 @@
     )
 )]
 
+pub mod backgammon;
 pub mod checkers;
 pub mod chess;
 pub mod math;
@@ -30,6 +31,8 @@ pub enum GameKind {
     Pool,
     /// Standard FIDE Chess (8x8 board).
     Chess,
+    /// Standard Backgammon (24-point board, single-game matches).
+    Backgammon,
 }
 
 /// Player seat at a two-player game table.

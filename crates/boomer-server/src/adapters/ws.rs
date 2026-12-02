@@ -685,104 +685,78 @@ async fn handle_voice_message(
     }
 }
 
+fn map_game_table_cmd(
+    msg: ClientMessage,
+    uid: String,
+) -> Result<(&'static str, TableCmd), ClientMessage> {
+    match msg {
+        ClientMessage::CheckersMove { turn, path } => Ok((
+            "checkers.move",
+            TableCmd::CheckersMove {
+                user_id: uid,
+                turn,
+                path,
+            },
+        )),
+        ClientMessage::ChessMove { turn, uci } => Ok((
+            "chess.move",
+            TableCmd::ChessMove {
+                user_id: uid,
+                turn,
+                uci,
+            },
+        )),
+        ClientMessage::BackgammonMove { turn, steps } => Ok((
+            "backgammon.move",
+            TableCmd::BackgammonMove {
+                user_id: uid,
+                turn,
+                steps,
+            },
+        )),
+        ClientMessage::PoolShoot { shot } => {
+            Ok(("pool.shoot", TableCmd::PoolShoot { user_id: uid, shot }))
+        }
+        ClientMessage::PoolPlaceCue { x, y } => Ok((
+            "pool.place_cue",
+            TableCmd::PoolPlaceCue { user_id: uid, x, y },
+        )),
+        ClientMessage::Resign {} => Ok(("resign", TableCmd::Resign { user_id: uid })),
+        ClientMessage::DrawOffer {} => Ok(("draw.offer", TableCmd::DrawOffer { user_id: uid })),
+        ClientMessage::DrawAnswer { accept } => Ok((
+            "draw.answer",
+            TableCmd::DrawAnswer {
+                user_id: uid,
+                accept,
+            },
+        )),
+        ClientMessage::Rematch {} => Ok(("rematch", TableCmd::Rematch { user_id: uid })),
+        other => Err(other),
+    }
+}
+
 async fn handle_game_action_message(
     msg: ClientMessage,
     uid: String,
     session: &ConnSession,
     state: &AppState,
 ) -> bool {
-    match msg {
-        ClientMessage::CheckersMove { turn, path } => {
-            send_table_cmd(
-                session,
-                state,
-                "checkers.move",
-                TableCmd::CheckersMove {
-                    user_id: uid,
-                    turn,
-                    path,
-                },
-            )
-            .await
-        }
-        ClientMessage::ChessMove { turn, uci } => {
-            send_table_cmd(
-                session,
-                state,
-                "chess.move",
-                TableCmd::ChessMove {
-                    user_id: uid,
-                    turn,
-                    uci,
-                },
-            )
-            .await
-        }
-        ClientMessage::PoolShoot { shot } => {
-            send_table_cmd(
-                session,
-                state,
-                "pool.shoot",
-                TableCmd::PoolShoot { user_id: uid, shot },
-            )
-            .await
-        }
-        ClientMessage::PoolPlaceCue { x, y } => {
-            send_table_cmd(
-                session,
-                state,
-                "pool.place_cue",
-                TableCmd::PoolPlaceCue { user_id: uid, x, y },
-            )
-            .await
-        }
-        ClientMessage::Resign {} => {
-            send_table_cmd(session, state, "resign", TableCmd::Resign { user_id: uid }).await
-        }
-        ClientMessage::DrawOffer {} => {
-            send_table_cmd(
-                session,
-                state,
-                "draw.offer",
-                TableCmd::DrawOffer { user_id: uid },
-            )
-            .await
-        }
-        ClientMessage::DrawAnswer { accept } => {
-            send_table_cmd(
-                session,
-                state,
-                "draw.answer",
-                TableCmd::DrawAnswer {
-                    user_id: uid,
-                    accept,
-                },
-            )
-            .await
-        }
-        ClientMessage::Rematch {} => {
-            send_table_cmd(
-                session,
-                state,
-                "rematch",
-                TableCmd::Rematch { user_id: uid },
-            )
-            .await
-        }
-        ClientMessage::Report { user_id, reason } => {
+    match map_game_table_cmd(msg, uid) {
+        Ok((re, cmd)) => send_table_cmd(session, state, re, cmd).await,
+        Err(ClientMessage::Report { user_id, reason }) => {
             handle_report(&user_id, &reason, session, state).await
         }
-        ClientMessage::ModMute { user_id, minutes } => {
+        Err(ClientMessage::ModMute { user_id, minutes }) => {
             handle_mod_mute(&user_id, minutes, session, state).await
         }
-        ClientMessage::ModBan { user_id, hours } => {
+        Err(ClientMessage::ModBan { user_id, hours }) => {
             handle_mod_ban(&user_id, hours, session, state).await
         }
-        ClientMessage::ModCloseTable { table_id } => {
+        Err(ClientMessage::ModCloseTable { table_id }) => {
             handle_mod_close_table(&table_id, session, state).await
         }
-        ClientMessage::Hello { .. } => session.send_error(ErrorCode::NotAllowed, "hello"),
-        _ => session.send_error(ErrorCode::NotAllowed, "unsupported"),
+        Err(ClientMessage::Hello { .. }) => session.send_error(ErrorCode::NotAllowed, "hello"),
+        Err(_) => session.send_error(ErrorCode::NotAllowed, "unsupported"),
     }
 }
 

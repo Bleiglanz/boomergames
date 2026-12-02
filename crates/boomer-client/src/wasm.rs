@@ -102,6 +102,7 @@ impl BoomerRemoteClient {
             "checkers" => GameKindDto::Checkers,
             "pool" => GameKindDto::Pool,
             "chess" => GameKindDto::Chess,
+            "backgammon" => GameKindDto::Backgammon,
             _ => return Err(JsValue::from_str("unknown game kind")),
         };
         let remote_role = match role {

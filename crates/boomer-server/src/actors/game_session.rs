@@ -3,6 +3,10 @@
 
 use std::sync::Arc;
 
+use boomer_domain::backgammon::{
+    BackgammonBoard, BackgammonColor, BackgammonDrawReason, BackgammonMatch, BackgammonOutcome,
+    BackgammonRuleError, BackgammonSearch, BackgammonWinReason,
+};
 use boomer_domain::checkers::{
     CheckersColor, CheckersGame, CheckersOutcome, CheckersSearch, DrawReason, WinReason,
 };
@@ -14,14 +18,16 @@ use boomer_domain::math::Vec2;
 use boomer_domain::pool::{PoolGame, PoolSearch, PoolWinReason, ShotInput};
 use boomer_domain::{BotLevel, Seat};
 use boomer_protocol::{
-    BotLevelDto, CheckersClockModeDto, CheckersSettingsDto, CheckersStateDto, ChessSettingsDto,
-    ChessStateDto, ErrorCode, PoolBallDto, PoolShotDto, PoolStateDto, SeatDto, ServerMessage,
-    TableSettingsDto,
+    BackgammonSettingsDto, BackgammonStateDto, BackgammonStepDto, BotLevelDto,
+    CheckersClockModeDto, CheckersSettingsDto, CheckersStateDto, ChessSettingsDto, ChessStateDto,
+    ErrorCode, PoolBallDto, PoolShotDto, PoolStateDto, SeatDto, ServerMessage, TableSettingsDto,
 };
 use tokio::sync::{Semaphore, mpsc};
 
 use crate::actors::table_actor::TableCmd;
 use crate::mapping::{
+    backgammon_color_to_dto, backgammon_outcome_to_dto, backgammon_settings_from_table,
+    backgammon_settings_to_domain, backgammon_step_from_dto, backgammon_step_to_dto,
     ball_group_to_dto, bot_level_from_dto, checkers_color_to_dto, checkers_move_to_dto,
     checkers_outcome_to_dto, checkers_settings_from_table, chess_captured_to_strings,
     chess_color_to_dto, chess_move_to_dto, chess_outcome_to_dto, chess_settings_from_table,
@@ -52,6 +58,8 @@ pub enum BotDecision {
     PoolShot(PoolShotDto),
     /// Selected Chess UCI move (`e2e4`, `e7e8q`).
     ChessMove(String),
+    /// Selected Backgammon turn steps (`0..=4` ordered steps).
+    BackgammonMove(Vec<BackgammonStepDto>),
 }
 
 /// Active authoritative game engine inside a [`super::table_actor::TableActor`].
@@ -62,6 +70,8 @@ pub enum ActiveGame {
     Pool(Box<ServerPoolMatch>),
     /// Live authoritative FIDE Chess match.
     Chess(Box<ServerChessMatch>),
+    /// Live authoritative Backgammon match.
+    Backgammon(Box<ServerBackgammonMatch>),
 }
 
 impl ActiveGame {
@@ -72,12 +82,13 @@ impl ActiveGame {
             Self::Checkers(m) => m.turn_number,
             Self::Pool(m) => m.game.turn_number(),
             Self::Chess(m) => m.turn_number,
+            Self::Backgammon(m) => m.game.turn_number,
         }
     }
 
     /// Returns the active seat index (`0` for Seat 1, `1` for Seat 2).
     #[must_use]
-    pub const fn active_seat_index(&self) -> usize {
+    pub fn active_seat_index(&self) -> usize {
         match self {
             Self::Checkers(m) => match m.active_seat() {
                 Seat::One => 0,
@@ -91,16 +102,21 @@ impl ActiveGame {
                 Seat::One => 0,
                 Seat::Two => 1,
             },
+            Self::Backgammon(m) => match m.game.active_seat() {
+                Seat::One => 0,
+                Seat::Two => 1,
+            },
         }
     }
 
     /// Returns remaining milliseconds on the active turn clock.
     #[must_use]
-    pub const fn ms_left(&self) -> u64 {
+    pub fn ms_left(&self) -> u64 {
         match self {
             Self::Checkers(m) => m.ms_left(),
-            Self::Pool(m) => m.turn_ms_left as u64,
+            Self::Pool(m) => u64::from(m.turn_ms_left),
             Self::Chess(m) => m.ms_left(),
+            Self::Backgammon(m) => m.ms_left(),
         }
     }
 
@@ -117,6 +133,9 @@ impl ActiveGame {
             Self::Chess(m) => ServerMessage::ChessSnapshot {
                 state: m.to_dto(bot_thinking),
             },
+            Self::Backgammon(m) => ServerMessage::BackgammonSnapshot {
+                state: m.to_dto(bot_thinking),
+            },
         }
     }
 
@@ -127,6 +146,7 @@ impl ActiveGame {
             Self::Checkers(m) => m.finish_info(),
             Self::Pool(m) => m.finish_info(),
             Self::Chess(m) => m.finish_info(),
+            Self::Backgammon(m) => m.finish_info(),
         }
     }
 
@@ -136,6 +156,7 @@ impl ActiveGame {
             Self::Checkers(m) => m.tick_one_sec(),
             Self::Pool(m) => m.tick_one_sec(),
             Self::Chess(m) => m.tick_one_sec(),
+            Self::Backgammon(m) => m.tick_one_sec(),
         }
     }
 
@@ -153,6 +174,7 @@ impl ActiveGame {
             Self::Checkers(m) => m.resign(seat),
             Self::Pool(m) => m.resign(seat),
             Self::Chess(m) => m.resign(seat),
+            Self::Backgammon(m) => m.resign(seat),
         }
     }
 }
@@ -799,6 +821,213 @@ impl ServerChessMatch {
     }
 }
 
+/// Authoritative Backgammon match state.
+pub struct ServerBackgammonMatch {
+    /// Core domain engine.
+    pub game: BackgammonMatch,
+    /// Wire clock settings DTO.
+    pub settings: BackgammonSettingsDto,
+}
+
+impl ServerBackgammonMatch {
+    /// Creates a new authoritative Backgammon match with `seat_one_color` assigned to Seat 1.
+    #[must_use]
+    pub fn new(
+        seat_one_color: BackgammonColor,
+        table_settings: &TableSettingsDto,
+        seed: u64,
+    ) -> Self {
+        let settings_dto = backgammon_settings_from_table(table_settings);
+        let domain_settings = backgammon_settings_to_domain(settings_dto);
+        Self {
+            game: BackgammonMatch::new(domain_settings, seed, seat_one_color),
+            settings: settings_dto,
+        }
+    }
+
+    /// Remaining milliseconds on the active clock.
+    #[must_use]
+    pub fn ms_left(&self) -> u64 {
+        match self.settings.clock_mode {
+            CheckersClockModeDto::Unlimited => 0,
+            CheckersClockModeDto::Move => u64::from(self.game.turn_ms_left),
+            CheckersClockModeDto::Game => {
+                let ms = match self.game.active_seat() {
+                    Seat::One => self.game.clocks_ms[0],
+                    Seat::Two => self.game.clocks_ms[1],
+                };
+                u64::from(ms)
+            }
+        }
+    }
+
+    /// Validates and applies a submitted Backgammon turn from `seat_idx`.
+    ///
+    /// # Errors
+    /// Returns protocol [`ErrorCode`] if turn/seat/rules check fails.
+    pub fn apply_move(
+        &mut self,
+        seat_idx: usize,
+        turn: u32,
+        steps: &[BackgammonStepDto],
+    ) -> Result<(), ErrorCode> {
+        if self.game.outcome.is_some() {
+            return Err(ErrorCode::NotAllowed);
+        }
+        let active_idx = match self.game.active_seat() {
+            Seat::One => 0,
+            Seat::Two => 1,
+        };
+        if seat_idx != active_idx {
+            return Err(ErrorCode::NotYourTurn);
+        }
+        let domain_steps: Vec<_> = steps
+            .iter()
+            .copied()
+            .map(backgammon_step_from_dto)
+            .collect();
+        self.game
+            .submit_turn(turn, &domain_steps)
+            .map_err(|err| match err {
+                BackgammonRuleError::MatchFinished => ErrorCode::NotAllowed,
+                BackgammonRuleError::StaleTurn => ErrorCode::StaleTurn,
+                BackgammonRuleError::IllegalTurn => ErrorCode::IllegalAction,
+            })
+    }
+
+    /// Advances the active clock by 1 second; returns `true` on timeout.
+    pub fn tick_one_sec(&mut self) -> bool {
+        self.game.tick_clock(1_000).is_some()
+    }
+
+    /// Resigns on behalf of `seat`.
+    ///
+    /// # Errors
+    /// Returns [`ErrorCode::NotAllowed`] if already finished.
+    pub fn resign(&mut self, seat: Seat) -> Result<(), ErrorCode> {
+        self.game.resign(seat).ok_or(ErrorCode::NotAllowed)?;
+        Ok(())
+    }
+
+    /// Records a draw offer from `seat`.
+    ///
+    /// # Errors
+    /// Returns [`ErrorCode::NotAllowed`] if finished or a draw offer is already pending.
+    pub fn offer_draw(&mut self, seat: Seat) -> Result<(), ErrorCode> {
+        if self.game.offer_draw(seat) {
+            Ok(())
+        } else {
+            Err(ErrorCode::NotAllowed)
+        }
+    }
+
+    /// Answers a pending draw offer from `responder`.
+    ///
+    /// # Errors
+    /// Returns [`ErrorCode::NotAllowed`] if no opponent draw offer is pending.
+    pub fn answer_draw(&mut self, responder: Seat, accept: bool) -> Result<(), ErrorCode> {
+        if self.game.outcome.is_some() {
+            return Err(ErrorCode::NotAllowed);
+        }
+        let Some(offerer) = self.game.draw_offered_by else {
+            return Err(ErrorCode::NotAllowed);
+        };
+        if offerer == responder {
+            return Err(ErrorCode::NotAllowed);
+        }
+        let _ = self.game.answer_draw(responder, accept);
+        Ok(())
+    }
+
+    /// Builds a [`BackgammonStateDto`] for broadcast.
+    #[must_use]
+    pub fn to_dto(&self, bot_thinking: bool) -> BackgammonStateDto {
+        let board = &self.game.board;
+        BackgammonStateDto {
+            points: board.points.to_vec(),
+            bar: board.bar,
+            off: board.off,
+            pips: [
+                board.pip_count(BackgammonColor::White),
+                board.pip_count(BackgammonColor::Black),
+            ],
+            turn: backgammon_color_to_dto(board.turn),
+            active_seat: seat_to_dto(self.game.active_seat()),
+            seat_colors: [
+                backgammon_color_to_dto(self.game.seat_colors[0]),
+                backgammon_color_to_dto(self.game.seat_colors[1]),
+            ],
+            dice: self.game.dice,
+            turn_number: self.game.turn_number,
+            moves: self.game.moves.clone(),
+            last_turn_steps: self
+                .game
+                .last_turn_steps
+                .iter()
+                .copied()
+                .map(backgammon_step_to_dto)
+                .collect(),
+            last_pass_note: self.game.last_pass_note.clone(),
+            legal_first_steps: self
+                .game
+                .legal_first_steps()
+                .into_iter()
+                .map(backgammon_step_to_dto)
+                .collect(),
+            settings: self.settings,
+            clocks_ms: self.game.clocks_ms,
+            turn_ms_left: self.game.turn_ms_left,
+            draw_offered_by: self.game.draw_offered_by.map(seat_to_dto),
+            bot_thinking,
+            outcome: self.game.outcome.map(backgammon_outcome_to_dto),
+        }
+    }
+
+    /// Returns terminal finish metadata if the match has concluded.
+    #[must_use]
+    pub fn finish_info(&self) -> Option<MatchFinishInfo> {
+        let outcome = self.game.outcome?;
+        let activity_count = self.game.played_turns;
+        match outcome {
+            BackgammonOutcome::Win {
+                winner_seat,
+                reason,
+                ..
+            } => {
+                let (winner_num, winner_dto) = match winner_seat {
+                    Seat::One => (1, SeatDto::One),
+                    Seat::Two => (2, SeatDto::Two),
+                };
+                let reason_str = match reason {
+                    BackgammonWinReason::Single => "single",
+                    BackgammonWinReason::Gammon => "gammon",
+                    BackgammonWinReason::Backgammon => "backgammon",
+                    BackgammonWinReason::Resign => "resign",
+                    BackgammonWinReason::Timeout => "timeout",
+                };
+                Some(MatchFinishInfo {
+                    winner: Some(winner_num),
+                    winner_seat: Some(winner_dto),
+                    reason: reason_str.to_owned(),
+                    activity_count,
+                })
+            }
+            BackgammonOutcome::Draw { reason } => {
+                let reason_str = match reason {
+                    BackgammonDrawReason::Agreement => "agreement",
+                    BackgammonDrawReason::Deadlock => "deadlock",
+                };
+                Some(MatchFinishInfo {
+                    winner: None,
+                    winner_seat: None,
+                    reason: reason_str.to_owned(),
+                    activity_count,
+                })
+            }
+        }
+    }
+}
+
 /// Request dispatched onto the bounded `spawn_blocking` AI worker pool.
 pub enum BotWorkRequest {
     /// Compute the next Checkers move from a snapshot of the board.
@@ -823,6 +1052,17 @@ pub enum BotWorkRequest {
     Chess {
         /// Position snapshot.
         position: Box<ChessPosition>,
+        /// Bot difficulty.
+        level: BotLevelDto,
+        /// Deterministic seed.
+        seed: u64,
+    },
+    /// Compute the next Backgammon turn from a snapshot of the board and dice.
+    Backgammon {
+        /// Board snapshot.
+        board: BackgammonBoard,
+        /// Active dice for this turn.
+        dice: [u8; 2],
         /// Bot difficulty.
         level: BotLevelDto,
         /// Deterministic seed.
@@ -865,6 +1105,24 @@ pub fn spawn_bot_turn(
                 search
                     .run_to_completion()
                     .map(|mv| BotDecision::ChessMove(mv.to_uci()))
+            }
+            BotWorkRequest::Backgammon {
+                board,
+                dice,
+                level,
+                seed,
+            } => {
+                let domain_level: BotLevel = bot_level_from_dto(level);
+                let mut search = BackgammonSearch::new(&board, dice, domain_level, seed);
+                search.run_to_completion().map(|bg_turn| {
+                    BotDecision::BackgammonMove(
+                        bg_turn
+                            .steps
+                            .into_iter()
+                            .map(backgammon_step_to_dto)
+                            .collect(),
+                    )
+                })
             }
         })
         .await

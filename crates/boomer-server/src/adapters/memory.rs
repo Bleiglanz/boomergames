@@ -51,6 +51,7 @@ const fn game_key(game: GameKind) -> u8 {
         GameKind::Checkers => 0,
         GameKind::Pool => 1,
         GameKind::Chess => 2,
+        GameKind::Backgammon => 3,
     }
 }
 

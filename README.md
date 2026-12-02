@@ -1,6 +1,6 @@
 # Boomergames
 
-A classic 2000s Yahoo! Games–inspired browser game lounge featuring **8-Ball Pool**, **Checkers (English Draughts)**, and **Chess**.
+A classic 2000s Yahoo! Games–inspired browser game lounge featuring **8-Ball Pool**, **Checkers (English Draughts)**, **Chess**, and **Backgammon**.
 
 - **100% free · No ads · No cookies · No tracking**
 - **Playable offline & online**: runs completely client-side in Rust/WebAssembly (including single-player AI) or connects to the authoritative Rust multiplayer lounge server for live rooms, tables, Elo ratings, High Scores, chat, and spectating.
@@ -15,6 +15,7 @@ A classic 2000s Yahoo! Games–inspired browser game lounge featuring **8-Ball P
 | **8-Ball Pool** | Hotseat, vs. Bot (Easy / Medium / Hard), Free Practice | Public/Protected/Private tables, House Bots, Elo, High Scores, Spectating | 0-ULP deterministic Swept-CCD physics, slingshot drag or keyboard aim, English spin, aiming aids, Full-Screen hidden 3D pool table (`F`) |
 | **Checkers** *(English Draughts)* | Hotseat, vs. Bot (Easy / Medium / Hard) | Rooms, tables, clocks, House Bots, Elo, High Scores, Spectating | Mandatory captures, multi-jumps, 1–32 notation toggle, flip board, Full-Screen hidden 3D carved wooden board & stacked Kings (`F`) |
 | **Chess** | Hotseat, vs. **Stockfish 19** (`nmrugg/stockfish.js` Easy / Medium / Hard) | Rooms, tables, clocks, House Bots, Elo, High Scores, Spectating | Full FIDE rules (castling, en passant, promotions, threefold repetition, 50-move rule, insufficient material), SAN move list, clocks, flip board, Full-Screen hidden 3D sculpted Staunton pieces (`F`) |
+| **Backgammon** | Hotseat, vs. Bot (Easy / Medium 1-ply / Hard 2-ply Expectiminimax) | Rooms, tables, clocks, House Bots, Elo, High Scores, Spectating | Classic 24-point inlaid board, full WPA rules (mandatory bar re-entry, max-dice & higher-die rule, hitting blots, exact/over-roll bear-off, Single/Gammon/Backgammon), step-by-step Undo & Confirm Turn, Full-Screen hidden 3D board (`F`) |
 
 Additional polish across the whole app:
 - **Bilingual UI**: English (`en`) and German (`de`).

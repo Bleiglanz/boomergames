@@ -1,11 +1,16 @@
 //! Client application state machine projecting `ViewModel` snapshots for the DOM/Three.js shell.
 
+use boomer_domain::backgammon::{
+    BackgammonBoard, BackgammonColor, BackgammonStep, apply_step_to_board, expand_dice,
+    legal_next_steps,
+};
 use boomer_domain::math::{Vec2, clamp};
 use boomer_domain::pool::constants::{
     BALL_DIAMETER, BALL_RADIUS, HEAD_STRING_X, TABLE_HEIGHT, TABLE_WIDTH,
 };
 use boomer_domain::pool::{compute_aim_preview, simulate_shot};
 use boomer_protocol::{
+    BackgammonColorDto, BackgammonSettingsDto, BackgammonStateDto, BackgammonStepDto,
     CheckersClockModeDto, CheckersSettingsDto, CheckersStateDto, ChessColorDto, ChessSettingsDto,
     ChessStateDto, ClientMessage, ErrorCode, GameKindDto, LocalModeDto, PROTOCOL_VERSION,
     PoolSettingsDto, PoolShotDto, PoolStateDto, SeatDto, ServerMessage, SessionKindDto,
@@ -13,7 +18,10 @@ use boomer_protocol::{
 use serde::{Deserialize, Serialize};
 
 use crate::animation::{POOL_FRAME_LEN, PoolAnimationBuffer, SoundCue};
-use crate::mapping::{aim_aid_from_dto, pool_balls_from_dto, pool_shot_from_dto};
+use crate::mapping::{
+    aim_aid_from_dto, backgammon_color_from_dto, backgammon_step_from_dto, backgammon_step_to_dto,
+    pool_balls_from_dto, pool_shot_from_dto,
+};
 use crate::ports::{GameTransport, TransportError};
 
 /// Discrete UI inputs sent from the thin TypeScript layer into WASM.
@@ -92,6 +100,40 @@ pub enum UiInput {
     ChessApplyBotMove {
         /// UCI move string (e.g. `"e7e5"`, `"e7e8q"`), or `""` for fallback.
         uci: String,
+    },
+    /// Click or select a Backgammon point (`1..=24`, `25` = bar, `0` = bear-off tray).
+    BackgammonSelectPoint {
+        /// Point index (`0..=25`).
+        point: u8,
+    },
+    /// Drag a checker directly from `from` (`1..=24` or `25`) to `to` (`1..=24` or `0`).
+    BackgammonDragStep {
+        /// Origin point (`1..=24` or `25`).
+        from: u8,
+        /// Destination point (`1..=24` or `0`).
+        to: u8,
+    },
+    /// Double-click / quick-move a checker on `point` using the highest legal remaining die.
+    BackgammonQuickStep {
+        /// Origin point (`1..=24` or `25`).
+        point: u8,
+    },
+    /// Undo the most recently staged Backgammon step this turn.
+    BackgammonUndoStep,
+    /// Clear all staged Backgammon steps this turn.
+    BackgammonUndoAll,
+    /// Confirm and submit the completed staged Backgammon turn.
+    BackgammonConfirmTurn,
+    /// Clear Backgammon point selection without undoing staged steps.
+    BackgammonClearSelection,
+    /// Flip the Backgammon board perspective (White home bottom-right vs Black home bottom-right).
+    BackgammonFlipBoard,
+    /// Toggle `1..=24` point number labels along the rails.
+    BackgammonToggleNumbers,
+    /// Update Backgammon clock settings (starts a fresh game with the new clock).
+    BackgammonSetClock {
+        /// Updated clock configuration.
+        settings: BackgammonSettingsDto,
     },
     /// Update live Pool cue aim angle (radians).
     PoolSetAim {
@@ -201,6 +243,44 @@ pub struct ChessView {
     pub show_coords: bool,
 }
 
+/// Interactive Backgammon UI projection derived strictly in Rust (including staged steps).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent UI action readiness and display toggles"
+)]
+pub struct BackgammonView {
+    /// Authoritative game snapshot from the transport (start of current turn).
+    pub state: BackgammonStateDto,
+    /// Board points `1..=24` *after* applying locally staged `pending_steps`.
+    pub preview_points: Vec<i8>,
+    /// Bar counts `[White, Black]` *after* applying `pending_steps`.
+    pub preview_bar: [u8; 2],
+    /// Borne-off counts `[White, Black]` *after* applying `pending_steps`.
+    pub preview_off: [u8; 2],
+    /// Remaining pip counts `[White, Black]` *after* applying `pending_steps`.
+    pub preview_pips: [u16; 2],
+    /// Locally staged steps awaiting Undo or Confirm Turn.
+    pub pending_steps: Vec<BackgammonStepDto>,
+    /// Unused die faces remaining for this turn.
+    pub remaining_dice: Vec<u8>,
+    /// Currently selected origin point (`1..=24` or `25` = bar), if any.
+    pub selected_point: Option<u8>,
+    /// Origin points (`1..=24` or `25`) that have at least one legal next step.
+    pub selectable_points: Vec<u8>,
+    /// Legal destination points (`1..=24` or `0` = bear-off) for `selected_point`.
+    pub highlighted_targets: Vec<u8>,
+    /// `true` when all playable dice are staged and the player can press Confirm Turn.
+    pub can_confirm: bool,
+    /// `true` when at least one step is staged and can be undone.
+    pub can_undo: bool,
+    /// Whether the board is rendered flipped (Black's home at bottom-right).
+    pub flipped: bool,
+    /// Whether `1..=24` point numbers are rendered along the rails.
+    pub show_point_numbers: bool,
+}
+
 /// Aiming-aid geometry projected from `boomer-domain::pool::aim`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +351,8 @@ pub enum ScreenView {
         pool: Option<Box<PoolView>>,
         /// Chess interactive state when `game == Chess`.
         chess: Option<Box<ChessView>>,
+        /// Backgammon interactive state when `game == Backgammon`.
+        backgammon: Option<Box<BackgammonView>>,
     },
 }
 
@@ -326,6 +408,11 @@ pub struct ClientApp<T: GameTransport> {
     chess_pending_promotion: Option<ChessPendingPromotion>,
     chess_flipped: bool,
     chess_show_coords: bool,
+    backgammon_state: Option<BackgammonStateDto>,
+    backgammon_pending_steps: Vec<BackgammonStepDto>,
+    backgammon_selected_point: Option<u8>,
+    backgammon_flipped: bool,
+    backgammon_show_numbers: bool,
     pool_state: Option<PoolStateDto>,
     pending_pool_state: Option<PoolStateDto>,
     pool_aim_angle: f64,
@@ -378,6 +465,11 @@ impl<T: GameTransport> ClientApp<T> {
             chess_pending_promotion: None,
             chess_flipped: false,
             chess_show_coords: true,
+            backgammon_state: None,
+            backgammon_pending_steps: Vec::new(),
+            backgammon_selected_point: None,
+            backgammon_flipped: false,
+            backgammon_show_numbers: true,
             pool_state: None,
             pending_pool_state: None,
             pool_aim_angle: 0.0,
@@ -402,12 +494,14 @@ impl<T: GameTransport> ClientApp<T> {
         self.pool_anim = PoolAnimationBuffer::new_preview_rack();
         self.checkers_state = None;
         self.chess_state = None;
+        self.backgammon_state = None;
         self.pool_state = None;
         self.pending_pool_state = None;
         self.remote_clock_accum_ms = 0;
         self.remote_paused = false;
         self.checkers_flipped = matches!(role, RemoteRole::Seat2);
         self.chess_flipped = matches!(role, RemoteRole::Seat2);
+        self.backgammon_flipped = matches!(role, RemoteRole::Seat2);
         self.view.session_kind = SessionKindDto::Remote;
         self.view.remote_role = role;
         self.view.screen = ScreenView::GameShell {
@@ -417,6 +511,7 @@ impl<T: GameTransport> ClientApp<T> {
             checkers: None,
             pool: None,
             chess: None,
+            backgammon: None,
         };
         self.dirty = true;
     }
@@ -462,6 +557,7 @@ impl<T: GameTransport> ClientApp<T> {
                 self.reset_transient_ui();
                 self.checkers_state = None;
                 self.chess_state = None;
+                self.backgammon_state = None;
                 self.pool_state = None;
                 self.pending_pool_state = None;
                 self.send_checked(ClientMessage::LocalLeave {});
@@ -479,26 +575,12 @@ impl<T: GameTransport> ClientApp<T> {
                     self.dirty = true;
                 }
             }
-            UiInput::CheckersSelectSquare { square } => self.handle_checkers_select(square),
-            UiInput::CheckersDragMove { from, to } => self.handle_checkers_drag(from, to),
-            UiInput::CheckersClearSelection => {
-                if !self.selected_path.is_empty() {
-                    self.selected_path.clear();
-                    self.sync_game_views();
-                }
-            }
-            UiInput::CheckersFlipBoard => {
-                self.checkers_flipped = !self.checkers_flipped;
-                self.sync_game_views();
-            }
-            UiInput::CheckersToggleSquareNumbers => {
-                self.show_square_numbers = !self.show_square_numbers;
-                self.sync_game_views();
-            }
-            UiInput::CheckersSetClock { settings } => {
-                self.selected_path.clear();
-                self.send_checked(ClientMessage::CheckersSettings { settings });
-            }
+            UiInput::CheckersSelectSquare { .. }
+            | UiInput::CheckersDragMove { .. }
+            | UiInput::CheckersClearSelection
+            | UiInput::CheckersFlipBoard
+            | UiInput::CheckersToggleSquareNumbers
+            | UiInput::CheckersSetClock { .. } => self.handle_checkers_ui_input(&input),
             UiInput::ChessSelectSquare { .. }
             | UiInput::ChessDragMove { .. }
             | UiInput::ChessPromote { .. }
@@ -507,6 +589,16 @@ impl<T: GameTransport> ClientApp<T> {
             | UiInput::ChessToggleCoords
             | UiInput::ChessSetClock { .. }
             | UiInput::ChessApplyBotMove { .. } => self.handle_chess_ui_input(&input),
+            UiInput::BackgammonSelectPoint { .. }
+            | UiInput::BackgammonDragStep { .. }
+            | UiInput::BackgammonQuickStep { .. }
+            | UiInput::BackgammonUndoStep
+            | UiInput::BackgammonUndoAll
+            | UiInput::BackgammonConfirmTurn
+            | UiInput::BackgammonClearSelection
+            | UiInput::BackgammonFlipBoard
+            | UiInput::BackgammonToggleNumbers
+            | UiInput::BackgammonSetClock { .. } => self.handle_backgammon_ui_input(&input),
             UiInput::PoolSetAim { .. }
             | UiInput::PoolSetPower { .. }
             | UiInput::PoolSetSpin { .. }
@@ -643,6 +735,28 @@ impl<T: GameTransport> ClientApp<T> {
                     }
                 }
             }
+        } else if let Some(bg) = self.backgammon_state.as_mut()
+            && bg.outcome.is_none()
+            && !bg.bot_thinking
+        {
+            match bg.settings.clock_mode {
+                CheckersClockModeDto::Unlimited => {}
+                CheckersClockModeDto::Move => {
+                    if bg.turn_ms_left > 1_000 {
+                        bg.turn_ms_left = bg.turn_ms_left.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+                CheckersClockModeDto::Game => {
+                    let idx = usize::from(matches!(bg.active_seat, SeatDto::Two));
+                    if let Some(clock) = bg.clocks_ms.get_mut(idx)
+                        && *clock > 1_000
+                    {
+                        *clock = clock.saturating_sub(dec_ms).max(1_000);
+                        changed = true;
+                    }
+                }
+            }
         }
 
         if changed {
@@ -671,6 +785,8 @@ impl<T: GameTransport> ClientApp<T> {
         self.selected_path.clear();
         self.chess_selected_square = None;
         self.chess_pending_promotion = None;
+        self.backgammon_pending_steps.clear();
+        self.backgammon_selected_point = None;
         self.pool_cue_preview = None;
         self.pool_spin_x = 0.0;
         self.pool_spin_y = 0.0;
@@ -681,6 +797,32 @@ impl<T: GameTransport> ClientApp<T> {
     fn send_checked(&mut self, msg: ClientMessage) {
         if let Err(err) = self.transport.send(msg) {
             self.record_transport_error(&err);
+        }
+    }
+
+    fn handle_checkers_ui_input(&mut self, input: &UiInput) {
+        match *input {
+            UiInput::CheckersSelectSquare { square } => self.handle_checkers_select(square),
+            UiInput::CheckersDragMove { from, to } => self.handle_checkers_drag(from, to),
+            UiInput::CheckersClearSelection => {
+                if !self.selected_path.is_empty() {
+                    self.selected_path.clear();
+                    self.sync_game_views();
+                }
+            }
+            UiInput::CheckersFlipBoard => {
+                self.checkers_flipped = !self.checkers_flipped;
+                self.sync_game_views();
+            }
+            UiInput::CheckersToggleSquareNumbers => {
+                self.show_square_numbers = !self.show_square_numbers;
+                self.sync_game_views();
+            }
+            UiInput::CheckersSetClock { settings } => {
+                self.selected_path.clear();
+                self.send_checked(ClientMessage::CheckersSettings { settings });
+            }
+            _ => {}
         }
     }
 
@@ -1183,17 +1325,236 @@ impl<T: GameTransport> ClientApp<T> {
             .chess_state
             .as_ref()
             .map(|st| Box::new(self.build_chess_view(st)));
+        let backgammon_next = self
+            .backgammon_state
+            .as_ref()
+            .map(|st| Box::new(self.build_backgammon_view(st)));
         if let ScreenView::GameShell {
             checkers,
             pool,
             chess,
+            backgammon,
             ..
         } = &mut self.view.screen
         {
             *checkers = checkers_next;
             *pool = pool_next;
             *chess = chess_next;
+            *backgammon = backgammon_next;
             self.dirty = true;
+        }
+    }
+
+    fn can_act_backgammon(&self) -> bool {
+        self.backgammon_state.as_ref().is_some_and(|st| {
+            st.outcome.is_none() && !st.bot_thinking && self.can_act_for_seat(st.active_seat)
+        })
+    }
+
+    fn backgammon_legal_next(&self, st: &BackgammonStateDto) -> Vec<BackgammonStep> {
+        let board = board_from_dto(st);
+        let pending: Vec<BackgammonStep> = self
+            .backgammon_pending_steps
+            .iter()
+            .copied()
+            .map(backgammon_step_from_dto)
+            .collect();
+        legal_next_steps(&board, st.dice, &pending)
+    }
+
+    fn stage_backgammon_step(&mut self, step: BackgammonStep) {
+        self.backgammon_pending_steps
+            .push(backgammon_step_to_dto(step));
+        self.backgammon_selected_point = None;
+        if step.is_hit {
+            self.sound_cues.push(SoundCue::CheckerCapture);
+        } else {
+            self.sound_cues.push(SoundCue::CheckerMove);
+        }
+        self.sync_game_views();
+    }
+
+    fn handle_backgammon_select_point(&mut self, point: u8) {
+        if !self.can_act_backgammon() {
+            return;
+        }
+        let Some(st) = self.backgammon_state.clone() else {
+            return;
+        };
+        let next_steps = self.backgammon_legal_next(&st);
+        if let Some(sel) = self.backgammon_selected_point {
+            if sel == point {
+                self.backgammon_selected_point = None;
+                self.sync_game_views();
+                return;
+            }
+            if let Some(chosen) = next_steps
+                .iter()
+                .filter(|s| s.from == sel && s.to == point)
+                .min_by_key(|s| s.die)
+                .copied()
+            {
+                self.stage_backgammon_step(chosen);
+                return;
+            }
+        }
+        self.backgammon_selected_point = if next_steps.iter().any(|s| s.from == point) {
+            Some(point)
+        } else {
+            None
+        };
+        self.sync_game_views();
+    }
+
+    fn handle_backgammon_ui_input(&mut self, input: &UiInput) {
+        match *input {
+            UiInput::BackgammonSelectPoint { point } => self.handle_backgammon_select_point(point),
+            UiInput::BackgammonDragStep { from, to } => {
+                if !self.can_act_backgammon() {
+                    return;
+                }
+                let Some(st) = self.backgammon_state.clone() else {
+                    return;
+                };
+                if let Some(chosen) = self
+                    .backgammon_legal_next(&st)
+                    .into_iter()
+                    .filter(|s| s.from == from && s.to == to)
+                    .min_by_key(|s| s.die)
+                {
+                    self.stage_backgammon_step(chosen);
+                }
+            }
+            UiInput::BackgammonQuickStep { point } => {
+                if !self.can_act_backgammon() {
+                    return;
+                }
+                let Some(st) = self.backgammon_state.clone() else {
+                    return;
+                };
+                if let Some(chosen) = self
+                    .backgammon_legal_next(&st)
+                    .into_iter()
+                    .filter(|s| s.from == point)
+                    .max_by_key(|s| s.die)
+                {
+                    self.stage_backgammon_step(chosen);
+                }
+            }
+            UiInput::BackgammonUndoStep => {
+                if self.backgammon_pending_steps.pop().is_some() {
+                    self.backgammon_selected_point = None;
+                    self.sync_game_views();
+                }
+            }
+            UiInput::BackgammonUndoAll => {
+                if !self.backgammon_pending_steps.is_empty()
+                    || self.backgammon_selected_point.is_some()
+                {
+                    self.backgammon_pending_steps.clear();
+                    self.backgammon_selected_point = None;
+                    self.sync_game_views();
+                }
+            }
+            UiInput::BackgammonConfirmTurn => {
+                if !self.can_act_backgammon() {
+                    return;
+                }
+                let Some(st) = self.backgammon_state.clone() else {
+                    return;
+                };
+                if !self.backgammon_pending_steps.is_empty()
+                    && self.backgammon_legal_next(&st).is_empty()
+                {
+                    let steps = self.backgammon_pending_steps.clone();
+                    let turn = st.turn_number;
+                    self.backgammon_pending_steps.clear();
+                    self.backgammon_selected_point = None;
+                    self.send_checked(ClientMessage::BackgammonMove { turn, steps });
+                }
+            }
+            UiInput::BackgammonClearSelection => {
+                if self.backgammon_selected_point.is_some() {
+                    self.backgammon_selected_point = None;
+                    self.sync_game_views();
+                }
+            }
+            UiInput::BackgammonFlipBoard => {
+                self.backgammon_flipped = !self.backgammon_flipped;
+                self.sync_game_views();
+            }
+            UiInput::BackgammonToggleNumbers => {
+                self.backgammon_show_numbers = !self.backgammon_show_numbers;
+                self.sync_game_views();
+            }
+            UiInput::BackgammonSetClock { settings } => {
+                self.backgammon_pending_steps.clear();
+                self.backgammon_selected_point = None;
+                self.send_checked(ClientMessage::BackgammonSettings { settings });
+            }
+            _ => {}
+        }
+    }
+
+    fn build_backgammon_view(&self, state: &BackgammonStateDto) -> BackgammonView {
+        let mut preview = board_from_dto(state);
+        let mut remaining_dice = expand_dice(state.dice);
+        for &step_dto in &self.backgammon_pending_steps {
+            let step = backgammon_step_from_dto(step_dto);
+            preview = apply_step_to_board(&preview, step);
+            if let Some(pos) = remaining_dice.iter().position(|&d| d == step.die) {
+                remaining_dice.remove(pos);
+            }
+        }
+
+        let interactive = state.outcome.is_none()
+            && !state.bot_thinking
+            && self.can_act_for_seat(state.active_seat);
+
+        let next_steps = if interactive {
+            self.backgammon_legal_next(state)
+        } else {
+            Vec::new()
+        };
+
+        let mut selectable_points = Vec::new();
+        for step in &next_steps {
+            if !selectable_points.contains(&step.from) {
+                selectable_points.push(step.from);
+            }
+        }
+
+        let mut highlighted_targets = Vec::new();
+        if let Some(sel) = self.backgammon_selected_point {
+            for step in &next_steps {
+                if step.from == sel && !highlighted_targets.contains(&step.to) {
+                    highlighted_targets.push(step.to);
+                }
+            }
+        }
+
+        let can_confirm =
+            interactive && !self.backgammon_pending_steps.is_empty() && next_steps.is_empty();
+        let can_undo = interactive && !self.backgammon_pending_steps.is_empty();
+
+        BackgammonView {
+            state: state.clone(),
+            preview_points: preview.points.to_vec(),
+            preview_bar: preview.bar,
+            preview_off: preview.off,
+            preview_pips: [
+                preview.pip_count(BackgammonColor::White),
+                preview.pip_count(BackgammonColor::Black),
+            ],
+            pending_steps: self.backgammon_pending_steps.clone(),
+            remaining_dice,
+            selected_point: self.backgammon_selected_point,
+            selectable_points,
+            highlighted_targets,
+            can_confirm,
+            can_undo,
+            flipped: self.backgammon_flipped,
+            show_point_numbers: self.backgammon_show_numbers,
         }
     }
 
@@ -1212,6 +1573,9 @@ impl<T: GameTransport> ClientApp<T> {
                 }
                 ServerMessage::ChessSnapshot { state } => {
                     self.handle_chess_snapshot(state);
+                }
+                ServerMessage::BackgammonSnapshot { state } => {
+                    self.handle_backgammon_snapshot(state);
                 }
                 ServerMessage::PoolSnapshot { state } => {
                     self.handle_pool_snapshot(state);
@@ -1296,6 +1660,13 @@ impl<T: GameTransport> ClientApp<T> {
             } else {
                 None
             };
+            let backgammon = if game == GameKindDto::Backgammon {
+                self.backgammon_state
+                    .as_ref()
+                    .map(|st| Box::new(self.build_backgammon_view(st)))
+            } else {
+                None
+            };
             ScreenView::GameShell {
                 game,
                 mode,
@@ -1303,15 +1674,19 @@ impl<T: GameTransport> ClientApp<T> {
                 checkers,
                 pool,
                 chess,
+                backgammon,
             }
         } else {
             self.checkers_state = None;
             self.chess_state = None;
+            self.backgammon_state = None;
             self.pool_state = None;
             self.pending_pool_state = None;
             self.selected_path.clear();
             self.chess_selected_square = None;
             self.chess_pending_promotion = None;
+            self.backgammon_pending_steps.clear();
+            self.backgammon_selected_point = None;
             ScreenView::Home
         };
         self.dirty = true;
@@ -1448,6 +1823,44 @@ impl<T: GameTransport> ClientApp<T> {
         self.sync_game_views();
     }
 
+    fn handle_backgammon_snapshot(&mut self, state: BackgammonStateDto) {
+        self.remote_paused = false;
+        self.remote_clock_accum_ms = 0;
+        let prev_outcome = self.backgammon_state.as_ref().and_then(|p| p.outcome);
+        let is_fresh_match = state.turn_number == 1
+            && state.moves.is_empty()
+            && self
+                .backgammon_state
+                .as_ref()
+                .is_none_or(|prev| prev.turn_number != 1 || prev.seat_colors != state.seat_colors);
+        if is_fresh_match {
+            let [seat1_color, seat2_color] = state.seat_colors;
+            self.backgammon_flipped = match self.view.remote_role {
+                RemoteRole::Offline | RemoteRole::Seat1 => seat1_color == BackgammonColorDto::Black,
+                RemoteRole::Seat2 => seat2_color == BackgammonColorDto::Black,
+                RemoteRole::Spectator => false,
+            };
+            self.sound_cues.push(SoundCue::DiceRoll);
+        }
+        let turn_changed = self
+            .backgammon_state
+            .as_ref()
+            .is_some_and(|prev| prev.turn_number != state.turn_number);
+        if turn_changed {
+            self.backgammon_pending_steps.clear();
+            self.backgammon_selected_point = None;
+            self.last_warn_second = None;
+            if state.outcome.is_none() {
+                self.sound_cues.push(SoundCue::DiceRoll);
+            }
+        }
+        if prev_outcome.is_none() && state.outcome.is_some() {
+            self.sound_cues.push(SoundCue::GameOver);
+        }
+        self.backgammon_state = Some(state);
+        self.sync_game_views();
+    }
+
     fn check_pool_clock_warning(&mut self, state: &PoolStateDto) {
         if state.free_practice
             || state.outcome.is_some()
@@ -1472,6 +1885,21 @@ impl<T: GameTransport> ClientApp<T> {
         let was_dirty = self.dirty;
         self.dirty = false;
         was_dirty
+    }
+}
+
+fn board_from_dto(state: &BackgammonStateDto) -> BackgammonBoard {
+    let mut points = [0_i8; 24];
+    for (idx, &val) in state.points.iter().take(24).enumerate() {
+        if let Some(slot) = points.get_mut(idx) {
+            *slot = val;
+        }
+    }
+    BackgammonBoard {
+        points,
+        bar: state.bar,
+        off: state.off,
+        turn: backgammon_color_from_dto(state.turn),
     }
 }
 
@@ -1741,6 +2169,69 @@ mod tests {
             assert!(view.aim_preview.is_some());
         } else {
             panic!("expected pool shell");
+        }
+    }
+
+    #[test]
+    fn offline_backgammon_stage_undo_confirm_and_bot_reply() {
+        let mut app = ClientApp::new(LocalSessionAdapter::new());
+        assert!(app.handle_input(UiInput::StartLocalGame {
+            game: GameKindDto::Backgammon,
+            mode: LocalModeDto::VsBot {
+                level: BotLevelDto::Medium,
+            },
+        }));
+
+        // Stage all dice using BackgammonQuickStep, then undo one, re-stage, and confirm!
+        let mut guard = 0;
+        loop {
+            let (can_confirm, first_selectable) = match &app.view_model().screen {
+                ScreenView::GameShell {
+                    backgammon: Some(view),
+                    ..
+                } => (view.can_confirm, view.selectable_points.first().copied()),
+                _ => panic!("expected backgammon game shell"),
+            };
+            if can_confirm {
+                break;
+            }
+            let pt = first_selectable.expect("must have selectable point");
+            assert!(app.handle_input(UiInput::BackgammonQuickStep { point: pt }));
+            guard += 1;
+            assert!(guard <= 4);
+        }
+
+        // Undo one step -> can_confirm becomes false, can_undo stays true or false.
+        assert!(app.handle_input(UiInput::BackgammonUndoStep));
+        let next_pt = match &app.view_model().screen {
+            ScreenView::GameShell {
+                backgammon: Some(view),
+                ..
+            } => {
+                assert!(!view.can_confirm);
+                view.selectable_points[0]
+            }
+            _ => panic!("expected backgammon view"),
+        };
+        assert!(app.handle_input(UiInput::BackgammonQuickStep { point: next_pt }));
+
+        // Confirm completed turn -> submits turn to LocalSessionAdapter and starts bot think.
+        assert!(app.handle_input(UiInput::BackgammonConfirmTurn));
+
+        // Advance time until the bot completes its reply.
+        for _ in 0..40 {
+            app.tick(50);
+        }
+
+        match &app.view_model().screen {
+            ScreenView::GameShell {
+                backgammon: Some(view),
+                ..
+            } => {
+                assert!(view.state.moves.len() >= 2);
+                assert!(!view.state.bot_thinking);
+            }
+            _ => panic!("expected backgammon shell after bot reply"),
         }
     }
 }

@@ -15,6 +15,7 @@
 )]
 
 pub mod auth;
+pub mod backgammon;
 pub mod checkers;
 pub mod chess;
 pub mod envelope;
@@ -23,6 +24,10 @@ pub mod pool;
 
 pub use auth::{
     HighscoreRowDto, ProfileGameStatDto, ProfileMatchDto, RoomSummaryDto, UserDto, UserStatusDto,
+};
+pub use backgammon::{
+    BackgammonColorDto, BackgammonDrawReasonDto, BackgammonOutcomeDto, BackgammonSettingsDto,
+    BackgammonStateDto, BackgammonStepDto, BackgammonWinReasonDto,
 };
 pub use checkers::{
     CheckersClockModeDto, CheckersColorDto, CheckersDrawReasonDto, CheckersMoveDto,

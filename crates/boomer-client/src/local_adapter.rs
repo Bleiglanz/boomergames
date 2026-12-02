@@ -2,6 +2,10 @@
 
 use std::collections::VecDeque;
 
+use boomer_domain::backgammon::{
+    BackgammonColor, BackgammonMatch, BackgammonRuleError, BackgammonSearch,
+    BackgammonSearchProgress, BackgammonTurn,
+};
 use boomer_domain::checkers::{CheckersColor, CheckersGame, CheckersSearch, SearchProgress};
 use boomer_domain::chess::{ChessColor, ChessGame, ChessSearch, ChessSquare};
 use boomer_domain::math::Vec2;
@@ -11,23 +15,28 @@ use boomer_domain::pool::{
 use boomer_domain::rng::SplitMix64;
 use boomer_domain::{BotLevel, GameKind, LocalMode, Seat};
 use boomer_protocol::{
-    CheckersClockModeDto, CheckersSettingsDto, CheckersStateDto, ChessSettingsDto, ChessStateDto,
-    ClientMessage, ErrorCode, PROTOCOL_VERSION, PoolSettingsDto, PoolShotDto, PoolStateDto,
-    ServerMessage, SessionKindDto,
+    BackgammonSettingsDto, BackgammonStateDto, BackgammonStepDto, CheckersClockModeDto,
+    CheckersSettingsDto, CheckersStateDto, ChessSettingsDto, ChessStateDto, ClientMessage,
+    ErrorCode, PROTOCOL_VERSION, PoolSettingsDto, PoolShotDto, PoolStateDto, ServerMessage,
+    SessionKindDto,
 };
 
 use crate::mapping::{
-    ball_group_to_dto, checkers_color_to_dto, checkers_move_to_dto, checkers_outcome_to_dto,
-    chess_captured_to_strings, chess_color_to_dto, chess_move_to_dto, chess_outcome_to_dto,
-    game_kind_from_dto, game_kind_to_dto, local_mode_from_dto, local_mode_to_dto,
-    notation_path_to_squares, pool_balls_to_dto, pool_foul_to_dto, pool_outcome_to_dto,
-    pool_settings_from_dto, pool_settings_to_dto, pool_shot_from_dto, pool_shot_to_dto,
-    seat_to_dto,
+    backgammon_color_to_dto, backgammon_outcome_to_dto, backgammon_settings_from_dto,
+    backgammon_step_from_dto, backgammon_step_to_dto, ball_group_to_dto, checkers_color_to_dto,
+    checkers_move_to_dto, checkers_outcome_to_dto, chess_captured_to_strings, chess_color_to_dto,
+    chess_move_to_dto, chess_outcome_to_dto, game_kind_from_dto, game_kind_to_dto,
+    local_mode_from_dto, local_mode_to_dto, notation_path_to_squares, pool_balls_to_dto,
+    pool_foul_to_dto, pool_outcome_to_dto, pool_settings_from_dto, pool_settings_to_dto,
+    pool_shot_from_dto, pool_shot_to_dto, seat_to_dto,
 };
 use crate::ports::{GameTransport, TransportError};
 
 /// Node budget per `tick(dt_ms)` frame for time-sliced Checkers AI (~2-4 ms in WASM).
 const CHECKERS_AI_NODES_PER_TICK: u32 = 4_000;
+
+/// Candidate turn budget per `tick(dt_ms)` frame for time-sliced 2-ply Backgammon AI.
+const BACKGAMMON_AI_CANDIDATES_PER_TICK: u32 = 2;
 
 /// Physics rollout budget per `tick(dt_ms)` frame for time-sliced Pool AI (~5-7 ms in WASM).
 const POOL_AI_ROLLOUTS_PER_TICK: u32 = 3;
@@ -386,6 +395,112 @@ impl LocalChessSession {
     }
 }
 
+/// Active offline Backgammon match managed by [`LocalSessionAdapter`].
+#[derive(Debug)]
+struct LocalBackgammonSession {
+    game: BackgammonMatch,
+    mode: LocalMode,
+    settings: BackgammonSettingsDto,
+    clock_emit_accum_ms: u32,
+    bot_search: Option<BackgammonSearch>,
+    bot_pending_turn: Option<BackgammonTurn>,
+    bot_think_ms: u32,
+}
+
+impl LocalBackgammonSession {
+    fn new(
+        mode: LocalMode,
+        settings: BackgammonSettingsDto,
+        seat_one_color: BackgammonColor,
+        rng: &mut SplitMix64,
+    ) -> Self {
+        let domain_settings = backgammon_settings_from_dto(settings);
+        let mut session = Self {
+            game: BackgammonMatch::new(domain_settings, rng.next_u64(), seat_one_color),
+            mode,
+            settings,
+            clock_emit_accum_ms: 0,
+            bot_search: None,
+            bot_pending_turn: None,
+            bot_think_ms: 0,
+        };
+        session.maybe_start_bot_search(rng);
+        session
+    }
+
+    const fn bot_level(&self) -> Option<BotLevel> {
+        match self.mode {
+            LocalMode::VsBot(level) => Some(level),
+            LocalMode::Hotseat | LocalMode::FreePractice => None,
+        }
+    }
+
+    fn is_bot_turn(&self) -> bool {
+        self.bot_level().is_some()
+            && self.game.outcome.is_none()
+            && self.game.active_seat() == Seat::Two
+    }
+
+    fn maybe_start_bot_search(&mut self, rng: &mut SplitMix64) {
+        self.bot_search = None;
+        self.bot_pending_turn = None;
+        self.bot_think_ms = 0;
+        if let Some(level) = self.bot_level()
+            && self.game.outcome.is_none()
+            && self.game.active_seat() == Seat::Two
+        {
+            self.bot_search = Some(BackgammonSearch::new(
+                &self.game.board,
+                self.game.dice,
+                level,
+                rng.next_u64(),
+            ));
+        }
+    }
+
+    fn to_snapshot_dto(&self) -> BackgammonStateDto {
+        let board = &self.game.board;
+        BackgammonStateDto {
+            points: board.points.to_vec(),
+            bar: board.bar,
+            off: board.off,
+            pips: [
+                board.pip_count(BackgammonColor::White),
+                board.pip_count(BackgammonColor::Black),
+            ],
+            turn: backgammon_color_to_dto(board.turn),
+            active_seat: seat_to_dto(self.game.active_seat()),
+            seat_colors: [
+                backgammon_color_to_dto(self.game.seat_colors[0]),
+                backgammon_color_to_dto(self.game.seat_colors[1]),
+            ],
+            dice: self.game.dice,
+            turn_number: self.game.turn_number,
+            moves: self.game.moves.clone(),
+            last_turn_steps: self
+                .game
+                .last_turn_steps
+                .iter()
+                .copied()
+                .map(backgammon_step_to_dto)
+                .collect(),
+            last_pass_note: self.game.last_pass_note.clone(),
+            legal_first_steps: self
+                .game
+                .legal_first_steps()
+                .into_iter()
+                .map(backgammon_step_to_dto)
+                .collect(),
+            settings: self.settings,
+            clocks_ms: self.game.clocks_ms,
+            turn_ms_left: self.game.turn_ms_left,
+            draw_offered_by: self.game.draw_offered_by.map(seat_to_dto),
+            bot_thinking: self.is_bot_turn(),
+            outcome: self.game.outcome.map(backgammon_outcome_to_dto),
+        }
+    }
+}
+
 /// Offline [`GameTransport`] adapter for single-player Hotseat, vs. AI, and Free Practice.
 #[derive(Debug)]
 pub struct LocalSessionAdapter {
@@ -394,9 +509,11 @@ pub struct LocalSessionAdapter {
     active_mode: Option<LocalMode>,
     checkers_settings: CheckersSettingsDto,
     chess_settings: ChessSettingsDto,
+    backgammon_settings: BackgammonSettingsDto,
     pool_settings: PoolSettings,
     checkers: Option<LocalCheckersSession>,
     chess: Option<LocalChessSession>,
+    backgammon: Option<LocalBackgammonSession>,
     pool: Option<LocalPoolSession>,
     rng: SplitMix64,
     outbox: VecDeque<ServerMessage>,
@@ -424,9 +541,11 @@ impl LocalSessionAdapter {
             active_mode: None,
             checkers_settings: CheckersSettingsDto::default(),
             chess_settings: ChessSettingsDto::default(),
+            backgammon_settings: BackgammonSettingsDto::default(),
             pool_settings: PoolSettings::default(),
             checkers: None,
             chess: None,
+            backgammon: None,
             pool: None,
             rng: SplitMix64::new(seed),
             outbox: VecDeque::new(),
@@ -449,11 +568,61 @@ impl LocalSessionAdapter {
         }
     }
 
+    fn emit_backgammon_snapshot(&mut self) {
+        if let Some(session) = &self.backgammon {
+            self.outbox.push_back(ServerMessage::BackgammonSnapshot {
+                state: session.to_snapshot_dto(),
+            });
+        }
+    }
+
     fn emit_pool_snapshot(&mut self) {
         if let Some(session) = &self.pool {
             self.outbox.push_back(ServerMessage::PoolSnapshot {
                 state: session.to_snapshot_dto(),
             });
+        }
+    }
+
+    fn handle_backgammon_move(&mut self, turn: u32, steps: &[BackgammonStepDto]) {
+        let Some(session) = self.backgammon.as_mut() else {
+            self.push_error(ErrorCode::NotAllowed, "backgammon.move");
+            return;
+        };
+        if session.game.outcome.is_some() || session.is_bot_turn() {
+            self.push_error(ErrorCode::NotYourTurn, "backgammon.move");
+            return;
+        }
+        let domain_steps: Vec<_> = steps
+            .iter()
+            .copied()
+            .map(backgammon_step_from_dto)
+            .collect();
+        if let Err(err) = session.game.submit_turn(turn, &domain_steps) {
+            let code = match err {
+                BackgammonRuleError::MatchFinished => ErrorCode::NotAllowed,
+                BackgammonRuleError::StaleTurn => ErrorCode::StaleTurn,
+                BackgammonRuleError::IllegalTurn => ErrorCode::IllegalAction,
+            };
+            self.push_error(code, "backgammon.move");
+            return;
+        }
+        session.maybe_start_bot_search(&mut self.rng);
+        self.emit_backgammon_snapshot();
+    }
+
+    fn handle_backgammon_settings(&mut self, settings: BackgammonSettingsDto) {
+        self.backgammon_settings = settings;
+        if let Some(existing) = &self.backgammon {
+            let mode = existing.mode;
+            let seat_one_color = existing.game.seat_colors[0];
+            self.backgammon = Some(LocalBackgammonSession::new(
+                mode,
+                settings,
+                seat_one_color,
+                &mut self.rng,
+            ));
+            self.emit_backgammon_snapshot();
         }
     }
 
@@ -679,6 +848,22 @@ impl LocalSessionAdapter {
             return;
         }
 
+        if let Some(session) = self.backgammon.as_mut() {
+            let loser_seat = if session.bot_level().is_some() {
+                Seat::One
+            } else {
+                session.game.active_seat()
+            };
+            if session.game.resign(loser_seat).is_none() {
+                self.push_error(ErrorCode::NotAllowed, "resign");
+                return;
+            }
+            session.bot_search = None;
+            session.bot_pending_turn = None;
+            self.emit_backgammon_snapshot();
+            return;
+        }
+
         if let Some(session) = self.pool.as_mut() {
             if session.game.is_free_practice() {
                 self.push_error(ErrorCode::NotAllowed, "resign");
@@ -716,6 +901,21 @@ impl LocalSessionAdapter {
             } else {
                 session.draw_offered_by = Some(session.active_seat());
                 self.emit_chess_snapshot();
+            }
+            return;
+        }
+        if let Some(session) = self.backgammon.as_mut() {
+            if session.game.outcome.is_some() {
+                self.push_error(ErrorCode::NotAllowed, "draw.offer");
+                return;
+            }
+            if session.bot_level().is_some() {
+                self.emit_backgammon_snapshot();
+                self.push_error(ErrorCode::NotAllowed, "draw.offer");
+            } else if session.game.offer_draw(session.game.active_seat()) {
+                self.emit_backgammon_snapshot();
+            } else {
+                self.push_error(ErrorCode::NotAllowed, "draw.offer");
             }
             return;
         }
@@ -765,6 +965,19 @@ impl LocalSessionAdapter {
             self.emit_chess_snapshot();
             return;
         }
+        if let Some(session) = self.backgammon.as_mut() {
+            let Some(offerer) = session.game.draw_offered_by else {
+                self.push_error(ErrorCode::NotAllowed, "draw.answer");
+                return;
+            };
+            if session.game.outcome.is_some() {
+                self.push_error(ErrorCode::NotAllowed, "draw.answer");
+                return;
+            }
+            let _ = session.game.answer_draw(offerer.opponent(), accept);
+            self.emit_backgammon_snapshot();
+            return;
+        }
         let Some(session) = self.checkers.as_mut() else {
             self.push_error(ErrorCode::NotAllowed, "draw.answer");
             return;
@@ -802,6 +1015,19 @@ impl LocalSessionAdapter {
             let settings = existing.settings;
             self.chess = Some(LocalChessSession::new(mode, settings, swapped));
             self.emit_chess_snapshot();
+            return;
+        }
+        if let Some(existing) = &self.backgammon {
+            let next_seat_one = existing.game.seat_colors[0].opponent();
+            let mode = existing.mode;
+            let settings = existing.settings;
+            self.backgammon = Some(LocalBackgammonSession::new(
+                mode,
+                settings,
+                next_seat_one,
+                &mut self.rng,
+            ));
+            self.emit_backgammon_snapshot();
             return;
         }
         if let Some(existing) = &self.pool {
@@ -946,6 +1172,51 @@ impl LocalSessionAdapter {
         }
     }
 
+    fn tick_backgammon(&mut self, dt_ms: u32) {
+        let mut needs_snapshot = false;
+
+        if let Some(session) = self.backgammon.as_mut()
+            && session.game.outcome.is_none()
+        {
+            if session.is_bot_turn() {
+                session.bot_think_ms = session.bot_think_ms.saturating_add(dt_ms);
+                if session.bot_pending_turn.is_none()
+                    && let Some(search) = session.bot_search.as_mut()
+                {
+                    match search.step(BACKGAMMON_AI_CANDIDATES_PER_TICK) {
+                        BackgammonSearchProgress::InProgress => {}
+                        BackgammonSearchProgress::Done(maybe_turn) => {
+                            session.bot_search = None;
+                            session.bot_pending_turn = maybe_turn;
+                        }
+                    }
+                }
+
+                if session.bot_think_ms >= BOT_MIN_THINK_MS
+                    && let Some(turn_mv) = session.bot_pending_turn.take()
+                {
+                    let expected = session.game.turn_number;
+                    if session.game.submit_turn(expected, &turn_mv.steps).is_ok() {
+                        session.maybe_start_bot_search(&mut self.rng);
+                        needs_snapshot = true;
+                    }
+                }
+            } else if !matches!(session.settings.clock_mode, CheckersClockModeDto::Unlimited) {
+                session.clock_emit_accum_ms = session.clock_emit_accum_ms.saturating_add(dt_ms);
+                if session.game.tick_clock(dt_ms).is_some() {
+                    needs_snapshot = true;
+                } else if session.clock_emit_accum_ms >= 250 {
+                    session.clock_emit_accum_ms = 0;
+                    needs_snapshot = true;
+                }
+            }
+        }
+
+        if needs_snapshot {
+            self.emit_backgammon_snapshot();
+        }
+    }
+
     fn tick_pool(&mut self, dt_ms: u32) {
         let mut emitted_shot: Option<ServerMessage> = None;
         let mut needs_snapshot = false;
@@ -1039,8 +1310,10 @@ impl LocalSessionAdapter {
         }
         let domain_game = game_kind_from_dto(game);
         let domain_mode = local_mode_from_dto(mode);
-        if matches!(domain_game, GameKind::Checkers | GameKind::Chess)
-            && domain_mode == LocalMode::FreePractice
+        if matches!(
+            domain_game,
+            GameKind::Checkers | GameKind::Chess | GameKind::Backgammon
+        ) && domain_mode == LocalMode::FreePractice
         {
             self.push_error(ErrorCode::Invalid, "local.start");
             return;
@@ -1051,6 +1324,7 @@ impl LocalSessionAdapter {
             GameKind::Checkers => {
                 self.pool = None;
                 self.chess = None;
+                self.backgammon = None;
                 self.checkers = Some(LocalCheckersSession::new(
                     domain_mode,
                     self.checkers_settings,
@@ -1062,6 +1336,7 @@ impl LocalSessionAdapter {
             GameKind::Pool => {
                 self.checkers = None;
                 self.chess = None;
+                self.backgammon = None;
                 self.pool = Some(LocalPoolSession::new(
                     domain_mode,
                     self.pool_settings,
@@ -1073,12 +1348,25 @@ impl LocalSessionAdapter {
             GameKind::Chess => {
                 self.checkers = None;
                 self.pool = None;
+                self.backgammon = None;
                 self.chess = Some(LocalChessSession::new(
                     domain_mode,
                     self.chess_settings,
                     [ChessColor::White, ChessColor::Black],
                 ));
                 "chess_active"
+            }
+            GameKind::Backgammon => {
+                self.checkers = None;
+                self.pool = None;
+                self.chess = None;
+                self.backgammon = Some(LocalBackgammonSession::new(
+                    domain_mode,
+                    self.backgammon_settings,
+                    BackgammonColor::White,
+                    &mut self.rng,
+                ));
+                "backgammon_active"
             }
         };
         self.outbox.push_back(ServerMessage::SessionState {
@@ -1090,6 +1378,7 @@ impl LocalSessionAdapter {
             GameKind::Checkers => self.emit_checkers_snapshot(),
             GameKind::Pool => self.emit_pool_snapshot(),
             GameKind::Chess => self.emit_chess_snapshot(),
+            GameKind::Backgammon => self.emit_backgammon_snapshot(),
         }
     }
 }
@@ -1120,6 +1409,7 @@ impl LocalSessionAdapter {
         self.active_mode = None;
         self.checkers = None;
         self.chess = None;
+        self.backgammon = None;
         self.pool = None;
         self.outbox.push_back(ServerMessage::SessionState {
             game: None,
@@ -1139,6 +1429,12 @@ impl GameTransport for LocalSessionAdapter {
             ClientMessage::CheckersSettings { settings } => self.handle_checkers_settings(settings),
             ClientMessage::ChessMove { turn, uci } => self.handle_chess_move(turn, &uci),
             ClientMessage::ChessSettings { settings } => self.handle_chess_settings(settings),
+            ClientMessage::BackgammonMove { turn, steps } => {
+                self.handle_backgammon_move(turn, &steps);
+            }
+            ClientMessage::BackgammonSettings { settings } => {
+                self.handle_backgammon_settings(settings);
+            }
             ClientMessage::PoolShoot { shot } => self.handle_pool_shoot(shot),
             ClientMessage::PoolPlaceCue { x, y } => self.handle_pool_place_cue(x, y),
             ClientMessage::PoolSettings { settings } => self.handle_pool_settings(settings),
@@ -1191,6 +1487,7 @@ impl GameTransport for LocalSessionAdapter {
     fn tick(&mut self, dt_ms: u32) {
         self.tick_checkers(dt_ms);
         self.tick_chess(dt_ms);
+        self.tick_backgammon(dt_ms);
         self.tick_pool(dt_ms);
     }
 }

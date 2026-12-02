@@ -1,5 +1,11 @@
 import * as THREE from "three";
 
+import {
+  BACKGAMMON_WORLD_H,
+  BACKGAMMON_WORLD_W,
+  BackgammonScene,
+  type BackgammonBoardCallbacks,
+} from "./backgammon_scene.js";
 import { CheckersScene, type CheckersBoardCallbacks } from "./checkers_scene.js";
 import { ChessScene, type ChessBoardCallbacks } from "./chess_scene.js";
 import {
@@ -11,11 +17,18 @@ import {
   PoolScene,
   type PoolTableCallbacks,
 } from "./pool_scene.js";
-import type { CheckersView, ChessView, GameKindDto, PoolView } from "../wasm_bridge.js";
+import type {
+  BackgammonView,
+  CheckersView,
+  ChessView,
+  GameKindDto,
+  PoolView,
+} from "../wasm_bridge.js";
 
 export interface StageCallbacks {
   readonly checkers: CheckersBoardCallbacks;
   readonly chess: ChessBoardCallbacks;
+  readonly backgammon: BackgammonBoardCallbacks;
   readonly pool: PoolTableCallbacks;
   readonly on3DChange?: (is3D: boolean) => void;
 }
@@ -44,6 +57,7 @@ export class StageRenderer {
   private readonly poolScene: PoolScene;
   private readonly checkersScene: CheckersScene;
   private readonly chessScene: ChessScene;
+  private readonly backgammonScene: BackgammonScene;
   private readonly on3DChange?: (is3D: boolean) => void;
   private activeGame: GameKindDto | null = null;
   private readonly canvas: HTMLCanvasElement;
@@ -104,14 +118,16 @@ export class StageRenderer {
     this.poolScene = new PoolScene(callbacks.pool);
     this.checkersScene = new CheckersScene(callbacks.checkers);
     this.chessScene = new ChessScene(callbacks.chess);
+    this.backgammonScene = new BackgammonScene(callbacks.backgammon);
     this.scene.add(this.poolScene.root);
     this.scene.add(this.checkersScene.root);
     this.scene.add(this.chessScene.root);
+    this.scene.add(this.backgammonScene.root);
 
     this.onContextMenuBound = (ev: MouseEvent): void => {
       if (
         this.activeGame === "pool" ||
-        ((this.activeGame === "checkers" || this.activeGame === "chess") && this.gameFullscreen)
+        (this.isBoardGame() && this.gameFullscreen)
       ) {
         ev.preventDefault();
       }
@@ -125,8 +141,10 @@ export class StageRenderer {
             this.poolScene.cancelSlingshot();
           } else if (this.activeGame === "checkers") {
             this.checkersScene.cancelDrag();
-          } else {
+          } else if (this.activeGame === "chess") {
             this.chessScene.cancelDrag();
+          } else {
+            this.backgammonScene.cancelDrag();
           }
           const pts = Array.from(this.activeTouches.values());
           const a = pts[0];
@@ -144,7 +162,9 @@ export class StageRenderer {
           ? this.poolScene.isSlingshotActive()
           : this.activeGame === "checkers"
             ? this.checkersScene.isDragActive()
-            : this.chessScene.isDragActive();
+            : this.activeGame === "chess"
+              ? this.chessScene.isDragActive()
+              : this.backgammonScene.isDragActive();
 
       const wantsOrbit =
         this.gameFullscreen &&
@@ -174,6 +194,10 @@ export class StageRenderer {
         this.chessScene.cancelDrag();
         return;
       }
+      if (ev.button === 2 && this.activeGame === "backgammon") {
+        this.backgammonScene.cancelDrag();
+        return;
+      }
 
       this.canvas.focus();
       this.canvas.setPointerCapture(ev.pointerId);
@@ -182,6 +206,8 @@ export class StageRenderer {
         this.checkersScene.handlePointerDown(wx, wy, ev.clientX, ev.clientY);
       } else if (this.activeGame === "chess") {
         this.chessScene.handlePointerDown(wx, wy, ev.clientX, ev.clientY);
+      } else if (this.activeGame === "backgammon") {
+        this.backgammonScene.handlePointerDown(wx, wy, ev.clientX, ev.clientY);
       } else if (this.activeGame === "pool") {
         this.poolScene.handlePointerDown(wx, wy);
       }
@@ -226,6 +252,8 @@ export class StageRenderer {
         this.checkersScene.handlePointerMove(wx, wy, ev.clientX, ev.clientY);
       } else if (this.activeGame === "chess") {
         this.chessScene.handlePointerMove(wx, wy, ev.clientX, ev.clientY);
+      } else if (this.activeGame === "backgammon") {
+        this.backgammonScene.handlePointerMove(wx, wy, ev.clientX, ev.clientY);
       } else if (this.activeGame === "pool") {
         this.poolScene.handlePointerMove(wx, wy);
       }
@@ -251,6 +279,8 @@ export class StageRenderer {
         this.checkersScene.handlePointerUp(wx, wy);
       } else if (this.activeGame === "chess") {
         this.chessScene.handlePointerUp(wx, wy);
+      } else if (this.activeGame === "backgammon") {
+        this.backgammonScene.handlePointerUp(wx, wy);
       } else if (this.activeGame === "pool") {
         this.poolScene.handlePointerUp(wx, wy);
       }
@@ -275,6 +305,8 @@ export class StageRenderer {
         this.checkersScene.cancelDrag();
       } else if (this.activeGame === "chess") {
         this.chessScene.cancelDrag();
+      } else if (this.activeGame === "backgammon") {
+        this.backgammonScene.cancelDrag();
       } else if (this.activeGame === "pool") {
         this.poolScene.cancelSlingshot();
       }
@@ -297,6 +329,8 @@ export class StageRenderer {
       if (this.activeGame === "checkers" && this.checkersScene.handleKeyDown(ev.key)) {
         ev.preventDefault();
       } else if (this.activeGame === "chess" && this.chessScene.handleKeyDown(ev.key)) {
+        ev.preventDefault();
+      } else if (this.activeGame === "backgammon" && this.backgammonScene.handleKeyDown(ev.key)) {
         ev.preventDefault();
       } else if (this.activeGame === "pool" && ev.key === "Escape") {
         this.poolScene.cancelSlingshot();
@@ -325,6 +359,7 @@ export class StageRenderer {
     this.poolScene.root.visible = game === "pool";
     this.checkersScene.root.visible = game === "checkers";
     this.chessScene.root.visible = game === "chess";
+    this.backgammonScene.root.visible = game === "backgammon";
     this.scene.background = game === "pool" ? BG_POOL_2D : BG_CHECKERS_2D;
     this.setGameFullscreen(false);
     this.updateCameraProjection(this.lastAspect);
@@ -348,6 +383,7 @@ export class StageRenderer {
       this.poolScene.set3DVisualBlend(0);
       this.checkersScene.set3DVisualBlend(0);
       this.chessScene.set3DVisualBlend(0);
+      this.backgammonScene.set3DVisualBlend(0);
       this.report3DState(false);
     } else {
       this.targetLookX = cx;
@@ -409,6 +445,10 @@ export class StageRenderer {
     this.chessScene.sync(view);
   }
 
+  public syncBackgammon(view: BackgammonView): void {
+    this.backgammonScene.sync(view);
+  }
+
   public syncPool(view: PoolView): void {
     this.poolScene.syncView(view);
   }
@@ -446,10 +486,17 @@ export class StageRenderer {
   }
 
   private isBoardGame(): boolean {
-    return this.activeGame === "checkers" || this.activeGame === "chess";
+    return (
+      this.activeGame === "checkers" ||
+      this.activeGame === "chess" ||
+      this.activeGame === "backgammon"
+    );
   }
 
   private defaultCenter(): readonly [number, number] {
+    if (this.activeGame === "backgammon") {
+      return [0, 0];
+    }
     return this.isBoardGame()
       ? [4.0, 4.0]
       : [POOL_TABLE_WIDTH / 2, POOL_TABLE_HEIGHT / 2];
@@ -508,6 +555,9 @@ export class StageRenderer {
       } else if (this.activeGame === "chess") {
         this.chessScene.set3DVisualBlend(0);
         this.scene.background = BG_CHECKERS_2D;
+      } else if (this.activeGame === "backgammon") {
+        this.backgammonScene.set3DVisualBlend(0);
+        this.scene.background = BG_CHECKERS_2D;
       } else {
         this.poolScene.set3DVisualBlend(0);
         this.scene.background = BG_POOL_2D;
@@ -520,8 +570,10 @@ export class StageRenderer {
     if (isBoard) {
       if (this.activeGame === "checkers") {
         this.checkersScene.set3DVisualBlend(blend);
-      } else {
+      } else if (this.activeGame === "chess") {
         this.chessScene.set3DVisualBlend(blend);
+      } else {
+        this.backgammonScene.set3DVisualBlend(blend);
       }
       BG_WORK.copy(BG_CHECKERS_2D).lerp(BG_CHECKERS_3D, blend);
     } else {
@@ -577,13 +629,18 @@ export class StageRenderer {
   }
 
   private updateCameraProjection(aspect: number): void {
+    const isBg = this.activeGame === "backgammon";
     const isBoard = this.isBoardGame();
-    const worldW = isBoard
-      ? 8.9
-      : POOL_TABLE_WIDTH + (POOL_RAIL_MARGIN + POOL_STAGE_BORDER) * 2;
-    const worldH = isBoard
-      ? 8.9
-      : POOL_TABLE_HEIGHT + (POOL_RAIL_MARGIN + POOL_STAGE_BORDER) * 2;
+    const worldW = isBg
+      ? BACKGAMMON_WORLD_W
+      : isBoard
+        ? 8.9
+        : POOL_TABLE_WIDTH + (POOL_RAIL_MARGIN + POOL_STAGE_BORDER) * 2;
+    const worldH = isBg
+      ? BACKGAMMON_WORLD_H
+      : isBoard
+        ? 8.9
+        : POOL_TABLE_HEIGHT + (POOL_RAIL_MARGIN + POOL_STAGE_BORDER) * 2;
     const worldAspect = worldW / worldH;
 
     let halfW = worldW / 2;
@@ -595,8 +652,7 @@ export class StageRenderer {
     }
     this.orthoHalfH = halfH;
 
-    const cx = isBoard ? 4.0 : POOL_TABLE_WIDTH / 2;
-    const cy = isBoard ? 4.0 : POOL_TABLE_HEIGHT / 2;
+    const [cx, cy] = this.defaultCenter();
 
     this.orthoCamera.position.set(cx, cy, 5);
     this.orthoCamera.up.set(0, 1, 0);

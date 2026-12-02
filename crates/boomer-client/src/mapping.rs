@@ -1,5 +1,9 @@
 //! Explicit conversions between `boomer-protocol` DTOs and `boomer-domain` types.
 
+use boomer_domain::backgammon::{
+    BackgammonClockMode, BackgammonColor, BackgammonDrawReason, BackgammonOutcome,
+    BackgammonSettings, BackgammonStep, BackgammonWinReason,
+};
 use boomer_domain::checkers::{
     CheckersColor, CheckersMove, CheckersOutcome, DrawReason, Square, WinReason,
 };
@@ -15,11 +19,13 @@ use boomer_domain::pool::{
 };
 use boomer_domain::{BotLevel, GameKind, LocalMode, Seat};
 use boomer_protocol::{
-    AimAidLevelDto, BallGroupDto, BallInHandRuleDto, BotLevelDto, CheckersColorDto,
-    CheckersDrawReasonDto, CheckersMoveDto, CheckersOutcomeDto, CheckersWinReasonDto,
-    ChessColorDto, ChessDrawReasonDto, ChessMoveDto, ChessOutcomeDto, ChessWinReasonDto,
-    EightOnBreakRuleDto, GameKindDto, LocalModeDto, PoolBallDto, PoolFoulDto, PoolOutcomeDto,
-    PoolSettingsDto, PoolShotDto, PoolWinReasonDto, SeatDto,
+    AimAidLevelDto, BackgammonColorDto, BackgammonDrawReasonDto, BackgammonOutcomeDto,
+    BackgammonSettingsDto, BackgammonStepDto, BackgammonWinReasonDto, BallGroupDto,
+    BallInHandRuleDto, BotLevelDto, CheckersClockModeDto, CheckersColorDto, CheckersDrawReasonDto,
+    CheckersMoveDto, CheckersOutcomeDto, CheckersWinReasonDto, ChessColorDto, ChessDrawReasonDto,
+    ChessMoveDto, ChessOutcomeDto, ChessWinReasonDto, EightOnBreakRuleDto, GameKindDto,
+    LocalModeDto, PoolBallDto, PoolFoulDto, PoolOutcomeDto, PoolSettingsDto, PoolShotDto,
+    PoolWinReasonDto, SeatDto,
 };
 
 /// Converts a protocol [`GameKindDto`] into a domain [`GameKind`].
@@ -29,6 +35,7 @@ pub const fn game_kind_from_dto(dto: GameKindDto) -> GameKind {
         GameKindDto::Checkers => GameKind::Checkers,
         GameKindDto::Pool => GameKind::Pool,
         GameKindDto::Chess => GameKind::Chess,
+        GameKindDto::Backgammon => GameKind::Backgammon,
     }
 }
 
@@ -39,6 +46,7 @@ pub const fn game_kind_to_dto(kind: GameKind) -> GameKindDto {
         GameKind::Checkers => GameKindDto::Checkers,
         GameKind::Pool => GameKindDto::Pool,
         GameKind::Chess => GameKindDto::Chess,
+        GameKind::Backgammon => GameKindDto::Backgammon,
     }
 }
 
@@ -244,6 +252,93 @@ pub const fn chess_outcome_to_dto(
             };
             ChessOutcomeDto::Draw { reason: dto_reason }
         }
+    }
+}
+
+/// Converts a domain [`BackgammonColor`] into a protocol [`BackgammonColorDto`].
+#[must_use]
+pub const fn backgammon_color_to_dto(color: BackgammonColor) -> BackgammonColorDto {
+    match color {
+        BackgammonColor::White => BackgammonColorDto::White,
+        BackgammonColor::Black => BackgammonColorDto::Black,
+    }
+}
+
+/// Converts a protocol [`BackgammonColorDto`] into a domain [`BackgammonColor`].
+#[must_use]
+pub const fn backgammon_color_from_dto(dto: BackgammonColorDto) -> BackgammonColor {
+    match dto {
+        BackgammonColorDto::White => BackgammonColor::White,
+        BackgammonColorDto::Black => BackgammonColor::Black,
+    }
+}
+
+/// Converts a domain [`BackgammonStep`] into a protocol [`BackgammonStepDto`].
+#[must_use]
+pub const fn backgammon_step_to_dto(step: BackgammonStep) -> BackgammonStepDto {
+    BackgammonStepDto {
+        from: step.from,
+        to: step.to,
+        die: step.die,
+        is_hit: step.is_hit,
+    }
+}
+
+/// Converts a protocol [`BackgammonStepDto`] into a domain [`BackgammonStep`].
+#[must_use]
+pub const fn backgammon_step_from_dto(dto: BackgammonStepDto) -> BackgammonStep {
+    BackgammonStep {
+        from: dto.from,
+        to: dto.to,
+        die: dto.die,
+        is_hit: dto.is_hit,
+    }
+}
+
+/// Converts a domain [`BackgammonOutcome`] into a protocol [`BackgammonOutcomeDto`].
+#[must_use]
+pub const fn backgammon_outcome_to_dto(outcome: BackgammonOutcome) -> BackgammonOutcomeDto {
+    match outcome {
+        BackgammonOutcome::Win {
+            winner,
+            winner_seat,
+            reason,
+        } => {
+            let dto_reason = match reason {
+                BackgammonWinReason::Single => BackgammonWinReasonDto::Single,
+                BackgammonWinReason::Gammon => BackgammonWinReasonDto::Gammon,
+                BackgammonWinReason::Backgammon => BackgammonWinReasonDto::Backgammon,
+                BackgammonWinReason::Resign => BackgammonWinReasonDto::Resign,
+                BackgammonWinReason::Timeout => BackgammonWinReasonDto::Timeout,
+            };
+            BackgammonOutcomeDto::Win {
+                winner: backgammon_color_to_dto(winner),
+                winner_seat: seat_to_dto(winner_seat),
+                reason: dto_reason,
+            }
+        }
+        BackgammonOutcome::Draw { reason } => {
+            let dto_reason = match reason {
+                BackgammonDrawReason::Agreement => BackgammonDrawReasonDto::Agreement,
+                BackgammonDrawReason::Deadlock => BackgammonDrawReasonDto::Deadlock,
+            };
+            BackgammonOutcomeDto::Draw { reason: dto_reason }
+        }
+    }
+}
+
+/// Converts a protocol [`BackgammonSettingsDto`] into domain [`BackgammonSettings`].
+#[must_use]
+pub const fn backgammon_settings_from_dto(dto: BackgammonSettingsDto) -> BackgammonSettings {
+    let clock_mode = match dto.clock_mode {
+        CheckersClockModeDto::Move => BackgammonClockMode::Move,
+        CheckersClockModeDto::Game => BackgammonClockMode::Game,
+        CheckersClockModeDto::Unlimited => BackgammonClockMode::Unlimited,
+    };
+    BackgammonSettings {
+        clock_mode,
+        move_timer_secs: dto.move_timer_secs,
+        game_minutes: dto.game_minutes,
     }
 }
 

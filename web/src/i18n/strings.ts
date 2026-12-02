@@ -52,6 +52,24 @@ export interface Strings {
   readonly chessDrawInsufficient: string;
   readonly chessStockfishThinking: string;
   readonly chessEngineCreditsPrefix: string;
+  readonly backgammonTitle: string;
+  readonly backgammonDesc: string;
+  readonly backgammonKeysHint: string;
+  readonly backgammonShowNumbers: string;
+  readonly backgammonNoMovesYet: string;
+  readonly backgammonPips: string;
+  readonly backgammonBorneOff: string;
+  readonly backgammonBar: string;
+  readonly backgammonDice: string;
+  readonly backgammonUndoStep: string;
+  readonly backgammonUndoAll: string;
+  readonly backgammonConfirmTurn: string;
+  readonly backgammonPromptMove: string;
+  readonly backgammonPromptConfirm: string;
+  readonly backgammonWinSingle: string;
+  readonly backgammonWinGammon: string;
+  readonly backgammonWinBackgammon: string;
+  readonly backgammonDrawDeadlock: string;
   readonly mathCreditsPrefix: string;
   readonly hotseat: string;
   readonly botEasy: string;
@@ -310,6 +328,24 @@ const EN: Strings = {
   chessDrawInsufficient: "Draw by insufficient material.",
   chessStockfishThinking: "Stockfish is thinking…",
   chessEngineCreditsPrefix: "Chess AI:",
+  backgammonTitle: "Backgammon",
+  backgammonDesc: "Classic 24-point inlaid board, full WPA rules, step-by-step Undo & Confirm Turn, and 2-ply Expectiminimax AI.",
+  backgammonKeysHint: "Click, drag, or double-click checkers · Z/Backspace: Undo · Enter: Confirm Turn · F: Full-Screen 3D.",
+  backgammonShowNumbers: "1–24 Numbers",
+  backgammonNoMovesYet: "No moves yet. Roll played by White.",
+  backgammonPips: "Pips",
+  backgammonBorneOff: "Off",
+  backgammonBar: "Bar",
+  backgammonDice: "Dice",
+  backgammonUndoStep: "Undo",
+  backgammonUndoAll: "Reset Turn",
+  backgammonConfirmTurn: "Confirm Turn ✓",
+  backgammonPromptMove: "Move checkers using your dice, then confirm.",
+  backgammonPromptConfirm: "All dice played — click Confirm Turn (or press Enter).",
+  backgammonWinSingle: "wins the game!",
+  backgammonWinGammon: "wins a Gammon!",
+  backgammonWinBackgammon: "wins a Backgammon!",
+  backgammonDrawDeadlock: "Draw by mutual blockade deadlock.",
   mathCreditsPrefix: "Math:",
   hotseat: "Hotseat (2P)",
   botEasy: "vs. Bot (Easy)",
@@ -570,6 +606,24 @@ const DE: Strings = {
   chessDrawInsufficient: "Unentschieden wegen unzureichendem Material.",
   chessStockfishThinking: "Stockfish überlegt…",
   chessEngineCreditsPrefix: "Schach-KI:",
+  backgammonTitle: "Backgammon",
+  backgammonDesc: "Klassisches 24-Felder-Brett, vollständige Regeln, Schritt-für-Schritt-Zug mit Rückgängig & Bestätigen sowie 3 KI-Stufen.",
+  backgammonKeysHint: "Klicken, ziehen oder doppelklicken · Z/Rückschritt: Rückgängig · Enter: Zug bestätigen · F: Vollbild-3D.",
+  backgammonShowNumbers: "1–24 Nummern",
+  backgammonNoMovesYet: "Noch keine Züge. Weiß beginnt.",
+  backgammonPips: "Augen",
+  backgammonBorneOff: "Raus",
+  backgammonBar: "Bar",
+  backgammonDice: "Würfel",
+  backgammonUndoStep: "Zurück",
+  backgammonUndoAll: "Zug zurücksetzen",
+  backgammonConfirmTurn: "Zug bestätigen ✓",
+  backgammonPromptMove: "Setze deine Steine nach den Würfeln und bestätige dann.",
+  backgammonPromptConfirm: "Alle Würfel gesetzt — klicke auf Zug bestätigen (oder Enter).",
+  backgammonWinSingle: "gewinnt das Spiel!",
+  backgammonWinGammon: "gewinnt einen Gammon!",
+  backgammonWinBackgammon: "gewinnt ein Backgammon!",
+  backgammonDrawDeadlock: "Unentschieden durch gegenseitige Blockade.",
   mathCreditsPrefix: "Mathe:",
   hotseat: "Lokal (2 Spieler)",
   botEasy: "gegen Bot (Leicht)",

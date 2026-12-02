@@ -1,6 +1,6 @@
 import initWasm, { BoomerClient, BoomerRemoteClient } from "./wasm/boomer_client.js";
 
-export type GameKindDto = "checkers" | "pool" | "chess";
+export type GameKindDto = "checkers" | "pool" | "chess" | "backgammon";
 export type BotLevelDto = "easy" | "medium" | "hard";
 export type SeatDto = "1" | "2";
 export type RemoteRole = "offline" | "seat1" | "seat2" | "spectator";
@@ -137,6 +137,72 @@ export interface ChessView {
   readonly showCoords: boolean;
 }
 
+export type BackgammonColorDto = "white" | "black";
+
+export interface BackgammonSettingsDto {
+  readonly clockMode: CheckersClockModeDto;
+  readonly moveTimerSecs: number;
+  readonly gameMinutes: number;
+}
+
+export interface BackgammonStepDto {
+  readonly from: number;
+  readonly to: number;
+  readonly die: number;
+  readonly isHit: boolean;
+}
+
+export type BackgammonOutcomeDto =
+  | {
+      readonly kind: "win";
+      readonly winner: BackgammonColorDto;
+      readonly winner_seat: SeatDto;
+      readonly reason: "single" | "gammon" | "backgammon" | "resign" | "timeout";
+    }
+  | {
+      readonly kind: "draw";
+      readonly reason: "agreement" | "deadlock";
+    };
+
+export interface BackgammonStateDto {
+  readonly points: readonly number[];
+  readonly bar: readonly [number, number];
+  readonly off: readonly [number, number];
+  readonly pips: readonly [number, number];
+  readonly turn: BackgammonColorDto;
+  readonly activeSeat: SeatDto;
+  readonly seatColors: readonly [BackgammonColorDto, BackgammonColorDto];
+  readonly dice: readonly [number, number];
+  readonly turnNumber: number;
+  readonly moves: readonly string[];
+  readonly lastTurnSteps: readonly BackgammonStepDto[];
+  readonly lastPassNote?: string | null;
+  readonly legalFirstSteps: readonly BackgammonStepDto[];
+  readonly settings: BackgammonSettingsDto;
+  readonly clocksMs: readonly [number, number];
+  readonly turnMsLeft: number;
+  readonly drawOfferedBy: SeatDto | null;
+  readonly botThinking: boolean;
+  readonly outcome: BackgammonOutcomeDto | null;
+}
+
+export interface BackgammonView {
+  readonly state: BackgammonStateDto;
+  readonly previewPoints: readonly number[];
+  readonly previewBar: readonly [number, number];
+  readonly previewOff: readonly [number, number];
+  readonly previewPips: readonly [number, number];
+  readonly pendingSteps: readonly BackgammonStepDto[];
+  readonly remainingDice: readonly number[];
+  readonly selectedPoint: number | null;
+  readonly selectablePoints: readonly number[];
+  readonly highlightedTargets: readonly number[];
+  readonly canConfirm: boolean;
+  readonly canUndo: boolean;
+  readonly flipped: boolean;
+  readonly showPointNumbers: boolean;
+}
+
 export type BallGroupDto = "solids" | "stripes";
 export type AimAidLevelDto = "off" | "basic" | "extended";
 export type BallInHandRuleDto = "anywhere" | "behind_head_string";
@@ -225,6 +291,7 @@ export type ScreenView =
       readonly checkers: CheckersView | null;
       readonly pool: PoolView | null;
       readonly chess: ChessView | null;
+      readonly backgammon: BackgammonView | null;
     };
 
 export interface ViewModel {
@@ -256,6 +323,16 @@ export type UiInput =
   | { readonly kind: "chess_toggle_coords" }
   | { readonly kind: "chess_set_clock"; readonly settings: ChessSettingsDto }
   | { readonly kind: "chess_apply_bot_move"; readonly uci: string }
+  | { readonly kind: "backgammon_select_point"; readonly point: number }
+  | { readonly kind: "backgammon_drag_step"; readonly from: number; readonly to: number }
+  | { readonly kind: "backgammon_quick_step"; readonly point: number }
+  | { readonly kind: "backgammon_undo_step" }
+  | { readonly kind: "backgammon_undo_all" }
+  | { readonly kind: "backgammon_confirm_turn" }
+  | { readonly kind: "backgammon_clear_selection" }
+  | { readonly kind: "backgammon_flip_board" }
+  | { readonly kind: "backgammon_toggle_numbers" }
+  | { readonly kind: "backgammon_set_clock"; readonly settings: BackgammonSettingsDto }
   | { readonly kind: "pool_set_aim"; readonly angle: number }
   | { readonly kind: "pool_set_power"; readonly power: number }
   | { readonly kind: "pool_set_spin"; readonly spin_x: number; readonly spin_y: number }
@@ -279,6 +356,7 @@ export type SoundCue =
   | { readonly kind: "checker_move" }
   | { readonly kind: "checker_capture" }
   | { readonly kind: "checker_king" }
+  | { readonly kind: "dice_roll" }
   | { readonly kind: "clock_warn" }
   | { readonly kind: "game_over" };
 

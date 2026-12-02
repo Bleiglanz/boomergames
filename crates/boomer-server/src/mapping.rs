@@ -1,5 +1,9 @@
 //! Explicit conversions between server persistence records, `boomer-domain`, and `boomer-protocol`.
 
+use boomer_domain::backgammon::{
+    BackgammonClockMode, BackgammonColor, BackgammonDrawReason, BackgammonOutcome,
+    BackgammonSettings, BackgammonStep, BackgammonWinReason,
+};
 use boomer_domain::checkers::{
     CheckersColor, CheckersMove, CheckersOutcome, DrawReason, Square, WinReason,
 };
@@ -14,13 +18,14 @@ use boomer_domain::pool::{
 };
 use boomer_domain::{BotLevel, GameKind, Seat};
 use boomer_protocol::{
-    AimAidLevelDto, BallGroupDto, BallInHandRuleDto, BotLevelDto, CheckersClockModeDto,
-    CheckersColorDto, CheckersDrawReasonDto, CheckersMoveDto, CheckersOutcomeDto,
-    CheckersSettingsDto, CheckersWinReasonDto, ChessColorDto, ChessDrawReasonDto, ChessMoveDto,
-    ChessOutcomeDto, ChessSettingsDto, ChessWinReasonDto, EightOnBreakRuleDto, GameKindDto,
-    HighscoreRowDto, PoolBallDto, PoolFoulDto, PoolOutcomeDto, PoolSettingsDto, PoolShotDto,
-    PoolWinReasonDto, ProfileGameStatDto, ProfileMatchDto, SeatDto, TableSettingsDto, UserDto,
-    UserStatusDto,
+    AimAidLevelDto, BackgammonColorDto, BackgammonDrawReasonDto, BackgammonOutcomeDto,
+    BackgammonSettingsDto, BackgammonStepDto, BackgammonWinReasonDto, BallGroupDto,
+    BallInHandRuleDto, BotLevelDto, CheckersClockModeDto, CheckersColorDto, CheckersDrawReasonDto,
+    CheckersMoveDto, CheckersOutcomeDto, CheckersSettingsDto, CheckersWinReasonDto, ChessColorDto,
+    ChessDrawReasonDto, ChessMoveDto, ChessOutcomeDto, ChessSettingsDto, ChessWinReasonDto,
+    EightOnBreakRuleDto, GameKindDto, HighscoreRowDto, PoolBallDto, PoolFoulDto, PoolOutcomeDto,
+    PoolSettingsDto, PoolShotDto, PoolWinReasonDto, ProfileGameStatDto, ProfileMatchDto, SeatDto,
+    TableSettingsDto, UserDto, UserStatusDto,
 };
 
 use crate::ports::{HighscoreEntry, MatchHistoryItem, PlayerStatRecord, UserRecord};
@@ -32,6 +37,7 @@ pub const fn game_kind_from_dto(dto: GameKindDto) -> GameKind {
         GameKindDto::Checkers => GameKind::Checkers,
         GameKindDto::Pool => GameKind::Pool,
         GameKindDto::Chess => GameKind::Chess,
+        GameKindDto::Backgammon => GameKind::Backgammon,
     }
 }
 
@@ -42,16 +48,18 @@ pub const fn game_kind_to_dto(kind: GameKind) -> GameKindDto {
         GameKind::Checkers => GameKindDto::Checkers,
         GameKind::Pool => GameKindDto::Pool,
         GameKind::Chess => GameKindDto::Chess,
+        GameKind::Backgammon => GameKindDto::Backgammon,
     }
 }
 
-/// Converts a [`GameKind`] to its PostgreSQL `text` discriminator (`"pool"`, `"checkers"`, or `"chess"`).
+/// Converts a [`GameKind`] to its PostgreSQL `text` discriminator (`"pool"`, `"checkers"`, `"chess"`, or `"backgammon"`).
 #[must_use]
 pub const fn game_kind_to_db(kind: GameKind) -> &'static str {
     match kind {
         GameKind::Checkers => "checkers",
         GameKind::Pool => "pool",
         GameKind::Chess => "chess",
+        GameKind::Backgammon => "backgammon",
     }
 }
 
@@ -62,6 +70,7 @@ pub fn game_kind_from_db(raw: &str) -> Option<GameKind> {
         "checkers" => Some(GameKind::Checkers),
         "pool" => Some(GameKind::Pool),
         "chess" => Some(GameKind::Chess),
+        "backgammon" => Some(GameKind::Backgammon),
         _ => None,
     }
 }
@@ -352,6 +361,95 @@ pub const fn chess_settings_from_table(settings: &TableSettingsDto) -> ChessSett
         clock_mode: cs.clock_mode,
         move_timer_secs: cs.move_timer_secs,
         game_minutes: cs.game_minutes,
+    }
+}
+
+/// Converts a domain [`BackgammonColor`] into [`BackgammonColorDto`].
+#[must_use]
+pub const fn backgammon_color_to_dto(color: BackgammonColor) -> BackgammonColorDto {
+    match color {
+        BackgammonColor::White => BackgammonColorDto::White,
+        BackgammonColor::Black => BackgammonColorDto::Black,
+    }
+}
+
+/// Converts a domain [`BackgammonStep`] into [`BackgammonStepDto`].
+#[must_use]
+pub const fn backgammon_step_to_dto(step: BackgammonStep) -> BackgammonStepDto {
+    BackgammonStepDto {
+        from: step.from,
+        to: step.to,
+        die: step.die,
+        is_hit: step.is_hit,
+    }
+}
+
+/// Converts a wire [`BackgammonStepDto`] into domain [`BackgammonStep`].
+#[must_use]
+pub const fn backgammon_step_from_dto(dto: BackgammonStepDto) -> BackgammonStep {
+    BackgammonStep {
+        from: dto.from,
+        to: dto.to,
+        die: dto.die,
+        is_hit: dto.is_hit,
+    }
+}
+
+/// Converts a domain [`BackgammonOutcome`] into [`BackgammonOutcomeDto`].
+#[must_use]
+pub const fn backgammon_outcome_to_dto(outcome: BackgammonOutcome) -> BackgammonOutcomeDto {
+    match outcome {
+        BackgammonOutcome::Win {
+            winner,
+            winner_seat,
+            reason,
+        } => {
+            let dto_reason = match reason {
+                BackgammonWinReason::Single => BackgammonWinReasonDto::Single,
+                BackgammonWinReason::Gammon => BackgammonWinReasonDto::Gammon,
+                BackgammonWinReason::Backgammon => BackgammonWinReasonDto::Backgammon,
+                BackgammonWinReason::Resign => BackgammonWinReasonDto::Resign,
+                BackgammonWinReason::Timeout => BackgammonWinReasonDto::Timeout,
+            };
+            BackgammonOutcomeDto::Win {
+                winner: backgammon_color_to_dto(winner),
+                winner_seat: seat_to_dto(winner_seat),
+                reason: dto_reason,
+            }
+        }
+        BackgammonOutcome::Draw { reason } => {
+            let dto_reason = match reason {
+                BackgammonDrawReason::Agreement => BackgammonDrawReasonDto::Agreement,
+                BackgammonDrawReason::Deadlock => BackgammonDrawReasonDto::Deadlock,
+            };
+            BackgammonOutcomeDto::Draw { reason: dto_reason }
+        }
+    }
+}
+
+/// Extracts [`BackgammonSettingsDto`] from [`TableSettingsDto`].
+#[must_use]
+pub const fn backgammon_settings_from_table(settings: &TableSettingsDto) -> BackgammonSettingsDto {
+    let cs = checkers_settings_from_table(settings);
+    BackgammonSettingsDto {
+        clock_mode: cs.clock_mode,
+        move_timer_secs: cs.move_timer_secs,
+        game_minutes: cs.game_minutes,
+    }
+}
+
+/// Converts [`BackgammonSettingsDto`] into domain [`BackgammonSettings`].
+#[must_use]
+pub const fn backgammon_settings_to_domain(dto: BackgammonSettingsDto) -> BackgammonSettings {
+    let clock_mode = match dto.clock_mode {
+        CheckersClockModeDto::Move => BackgammonClockMode::Move,
+        CheckersClockModeDto::Game => BackgammonClockMode::Game,
+        CheckersClockModeDto::Unlimited => BackgammonClockMode::Unlimited,
+    };
+    BackgammonSettings {
+        clock_mode,
+        move_timer_secs: dto.move_timer_secs,
+        game_minutes: dto.game_minutes,
     }
 }
 

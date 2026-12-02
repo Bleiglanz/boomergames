@@ -828,6 +828,7 @@ export class OnlineSession {
       }
       case "checkers.snapshot":
       case "chess.snapshot":
+      case "backgammon.snapshot":
       case "pool.snapshot": {
         this.latestGameFrameJson = rawJson;
         if (this.state.activeTable !== null && this.state.activeTable.phase === "waiting") {

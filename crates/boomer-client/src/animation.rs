@@ -32,6 +32,8 @@ pub enum SoundCue {
     CheckerCapture,
     /// Checkers piece crowned king.
     CheckerKing,
+    /// Backgammon wooden dice rattle.
+    DiceRoll,
     /// Shot-clock / turn-clock final 5-second warning tick.
     ClockWarn,
     /// Match finished chime.

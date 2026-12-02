@@ -131,6 +131,7 @@ impl LobbyHub {
         hub.open_next_room(GameKindDto::Pool);
         hub.open_next_room(GameKindDto::Checkers);
         hub.open_next_room(GameKindDto::Chess);
+        hub.open_next_room(GameKindDto::Backgammon);
         hub
     }
 
@@ -243,6 +244,7 @@ impl LobbyHub {
             GameKindDto::Pool => ("pool-social", "8-Ball Pool · Social Lounge"),
             GameKindDto::Checkers => ("checkers-social", "Checkers · Social Lounge"),
             GameKindDto::Chess => ("chess-social", "Chess · Social Lounge"),
+            GameKindDto::Backgammon => ("backgammon-social", "Backgammon · Social Lounge"),
         };
         let id = format!("{prefix}-{index}");
         let name = if index == 1 {

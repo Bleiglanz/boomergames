@@ -343,8 +343,8 @@ async fn table_stand_up_bot_add_ready_and_status_metrics() {
         .json()
         .await
         .unwrap();
-    // 9 always-open House Bot tables (3 per room: Pool, Checkers, Chess) + 1 human table = 10 total tables, 1 running game.
-    assert_eq!(status["tables"], 10);
+    // 12 always-open House Bot tables (3 per room: Pool, Checkers, Chess, Backgammon) + 1 human table = 13 total tables, 1 running game.
+    assert_eq!(status["tables"], 13);
     assert_eq!(status["games"], 1);
 }
 

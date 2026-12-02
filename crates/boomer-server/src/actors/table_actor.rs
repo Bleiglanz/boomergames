@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use boomer_domain::Seat;
+use boomer_domain::backgammon::BackgammonColor;
 use boomer_domain::checkers::CheckersColor;
 use boomer_domain::chess::ChessColor;
 use boomer_domain::rating::is_provisional;
 use boomer_protocol::{
-    BotLevelDto, ChatLineDto, ChatScopeDto, ErrorCode, GameKindDto, GameOverDto, KickReasonDto,
-    PoolShotDto, RatingChangeDto, SeatDto, ServerMessage, TablePhaseDto, TableRoleDto,
-    TableSettingsDto, TableSnapshotDto, TableSummaryDto, TableUpdateDto, TableVisibilityDto,
-    UserDto, UserStatusDto, VoiceSignalKindDto, WinCountDto,
+    BackgammonStepDto, BotLevelDto, ChatLineDto, ChatScopeDto, ErrorCode, GameKindDto, GameOverDto,
+    KickReasonDto, PoolShotDto, RatingChangeDto, SeatDto, ServerMessage, TablePhaseDto,
+    TableRoleDto, TableSettingsDto, TableSnapshotDto, TableSummaryDto, TableUpdateDto,
+    TableVisibilityDto, UserDto, UserStatusDto, VoiceSignalKindDto, WinCountDto,
 };
 use chrono::Utc;
 use tokio::sync::{mpsc, oneshot};
@@ -23,8 +24,8 @@ use crate::actors::ai_chat::{
     AiChatState, game_context_name, make_ai_chat_line, recent_chat_turns, sanitize_ai_reply,
 };
 use crate::actors::game_session::{
-    ActiveGame, BotDecision, BotWorkRequest, MatchFinishInfo, ServerCheckersMatch,
-    ServerChessMatch, ServerPoolMatch, spawn_bot_turn,
+    ActiveGame, BotDecision, BotWorkRequest, MatchFinishInfo, ServerBackgammonMatch,
+    ServerCheckersMatch, ServerChessMatch, ServerPoolMatch, spawn_bot_turn,
 };
 use crate::actors::hub::LobbyHub;
 use crate::actors::lobby_actor::LobbyEvent;
@@ -279,6 +280,15 @@ pub enum TableCmd {
         turn: u32,
         /// Move in UCI coordinate notation (`e2e4`, `e7e8q`).
         uci: String,
+    },
+    /// Authoritative Backgammon atomic turn from a seated player.
+    BackgammonMove {
+        /// Acting user wire ID.
+        user_id: String,
+        /// Expected turn counter.
+        turn: u32,
+        /// Ordered checker steps (`0..=4`).
+        steps: Vec<BackgammonStepDto>,
     },
     /// Authoritative Pool shot from a seated player.
     PoolShoot {
@@ -547,6 +557,13 @@ impl TableActor {
             } => self.handle_checkers_move(&user_id, turn, &path),
             TableCmd::ChessMove { user_id, turn, uci } => {
                 self.handle_chess_move(&user_id, turn, &uci);
+            }
+            TableCmd::BackgammonMove {
+                user_id,
+                turn,
+                steps,
+            } => {
+                self.handle_backgammon_move(&user_id, turn, &steps);
             }
             TableCmd::PoolShoot { user_id, shot } => self.handle_pool_shoot(&user_id, shot),
             TableCmd::PoolPlaceCue { user_id, x, y } => self.handle_pool_place_cue(&user_id, x, y),
@@ -1133,6 +1150,19 @@ impl TableActor {
                 };
                 ActiveGame::Chess(Box::new(ServerChessMatch::new(colors, &self.settings)))
             }
+            GameKindDto::Backgammon => {
+                let seat_one_color = if swap {
+                    BackgammonColor::Black
+                } else {
+                    BackgammonColor::White
+                };
+                let seed = self.hub.alloc_seed();
+                ActiveGame::Backgammon(Box::new(ServerBackgammonMatch::new(
+                    seat_one_color,
+                    &self.settings,
+                    seed,
+                )))
+            }
         };
 
         let initial_snap = engine.snapshot_message(false);
@@ -1197,6 +1227,35 @@ impl TableActor {
         }
         let finish = match_state.finish_info();
         let snap = ServerMessage::ChessSnapshot {
+            state: match_state.to_dto(false),
+        };
+        self.broadcast_table_msg(&snap);
+        if let Some(info) = finish {
+            self.on_game_finished(info);
+        } else {
+            self.maybe_schedule_bot_turn();
+        }
+    }
+
+    fn handle_backgammon_move(&mut self, user_id: &str, turn: u32, steps: &[BackgammonStepDto]) {
+        let Some(seat_idx) = self.find_human_seat(user_id) else {
+            self.send_error_to(user_id, ErrorCode::NotYourTurn, "backgammon.move");
+            return;
+        };
+        if self.phase != TablePhaseDto::Playing {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "backgammon.move");
+            return;
+        }
+        let Some(ActiveGame::Backgammon(match_state)) = self.active_game.as_mut() else {
+            self.send_error_to(user_id, ErrorCode::NotAllowed, "backgammon.move");
+            return;
+        };
+        if let Err(code) = match_state.apply_move(seat_idx, turn, steps) {
+            self.send_error_to(user_id, code, "backgammon.move");
+            return;
+        }
+        let finish = match_state.finish_info();
+        let snap = ServerMessage::BackgammonSnapshot {
             state: match_state.to_dto(false),
         };
         self.broadcast_table_msg(&snap);
@@ -1322,6 +1381,18 @@ impl TableActor {
                     state: match_state.to_dto(self.bot_thinking),
                 }
             }
+            Some(ActiveGame::Backgammon(match_state)) => {
+                if let Err(code) = match_state.offer_draw(seat) {
+                    self.send_error_to(user_id, code, "draw.offer");
+                    return;
+                }
+                if opp_is_bot {
+                    let _ = match_state.answer_draw(seat.opponent(), false);
+                }
+                ServerMessage::BackgammonSnapshot {
+                    state: match_state.to_dto(self.bot_thinking),
+                }
+            }
             _ => {
                 self.send_error_to(user_id, ErrorCode::NotAllowed, "draw.offer");
                 return;
@@ -1360,6 +1431,18 @@ impl TableActor {
                 (
                     match_state.finish_info(),
                     ServerMessage::ChessSnapshot {
+                        state: match_state.to_dto(false),
+                    },
+                )
+            }
+            Some(ActiveGame::Backgammon(match_state)) => {
+                if let Err(code) = match_state.answer_draw(seat, accept) {
+                    self.send_error_to(user_id, code, "draw.answer");
+                    return;
+                }
+                (
+                    match_state.finish_info(),
+                    ServerMessage::BackgammonSnapshot {
                         state: match_state.to_dto(false),
                     },
                 )
@@ -1439,6 +1522,12 @@ impl TableActor {
                 level,
                 seed,
             },
+            ActiveGame::Backgammon(m) => BotWorkRequest::Backgammon {
+                board: m.game.board,
+                dice: m.game.dice,
+                level,
+                seed,
+            },
         };
         spawn_bot_turn(self.hub.bot_semaphore(), self.self_tx.clone(), turn, req);
     }
@@ -1511,6 +1600,17 @@ impl TableActor {
                     return;
                 }
                 let snap = ServerMessage::ChessSnapshot {
+                    state: m.to_dto(false),
+                };
+                let info = m.finish_info();
+                self.broadcast_table_msg(&snap);
+                info
+            }
+            (ActiveGame::Backgammon(m), BotDecision::BackgammonMove(steps)) => {
+                if m.apply_move(active_idx, turn, &steps).is_err() {
+                    return;
+                }
+                let snap = ServerMessage::BackgammonSnapshot {
                     state: m.to_dto(false),
                 };
                 let info = m.finish_info();

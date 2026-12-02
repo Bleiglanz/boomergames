@@ -22,6 +22,9 @@ import {
   RemoteWasmBridge,
   WasmBridge,
   type AimAidLevelDto,
+  type BackgammonColorDto,
+  type BackgammonOutcomeDto,
+  type BackgammonView,
   type CheckersColorDto,
   type CheckersOutcomeDto,
   type CheckersSettingsDto,
@@ -198,6 +201,40 @@ function formatChessOutcome(
       return s.chessDrawFiftyMove;
     case "insufficient_material":
       return s.chessDrawInsufficient;
+  }
+}
+
+function formatBackgammonColorName(color: BackgammonColorDto, s: Strings): string {
+  return color === "white" ? s.chessColorWhite : s.chessColorBlack;
+}
+
+function formatBackgammonOutcome(
+  outcome: BackgammonOutcomeDto,
+  mode: LocalModeDto,
+  s: Strings,
+  onlineTable: TableSnapshotDto | null = null,
+): string {
+  if (outcome.kind === "win") {
+    const winnerSeatIdx: 0 | 1 = outcome.winner_seat === "1" ? 0 : 1;
+    const winnerLabel = `${formatSeatName(winnerSeatIdx, mode, s, onlineTable, "backgammon")} (${formatBackgammonColorName(outcome.winner, s)})`;
+    switch (outcome.reason) {
+      case "single":
+        return `${winnerLabel} ${s.backgammonWinSingle}`;
+      case "gammon":
+        return `${winnerLabel} ${s.backgammonWinGammon}`;
+      case "backgammon":
+        return `${winnerLabel} ${s.backgammonWinBackgammon}`;
+      case "resign":
+        return `${winnerLabel} ${s.outcomeWinResign}`;
+      case "timeout":
+        return `${winnerLabel} ${s.outcomeWinTimeout}`;
+    }
+  }
+  switch (outcome.reason) {
+    case "agreement":
+      return s.outcomeDrawAgreement;
+    case "deadlock":
+      return s.backgammonDrawDeadlock;
   }
 }
 
@@ -429,7 +466,10 @@ async function bootstrap(): Promise<void> {
 
   const setCheckersFullscreen = (enabled: boolean): void => {
     const shell = mountedShell;
-    if (shell === null || (shell.game !== "checkers" && shell.game !== "chess")) {
+    if (
+      shell === null ||
+      (shell.game !== "checkers" && shell.game !== "chess" && shell.game !== "backgammon")
+    ) {
       checkersFullscreen = false;
       return;
     }
@@ -1050,7 +1090,11 @@ async function bootstrap(): Promise<void> {
 
       const frame = document.createElement("div");
       frame.className =
-        vm.screen.game === "pool" ? "canvas-frame" : "canvas-frame checkers-aspect";
+        vm.screen.game === "pool"
+          ? "canvas-frame"
+          : vm.screen.game === "backgammon"
+            ? "canvas-frame backgammon-aspect"
+            : "canvas-frame checkers-aspect";
 
       const sidePanelHost = document.createElement("aside");
       sidePanelHost.className = "side-panel";
@@ -1162,6 +1206,17 @@ async function bootstrap(): Promise<void> {
           onDragMove: (from, to) =>
             dispatchAndRender({ kind: "chess_drag_move", from, to }),
           onClearSelection: () => dispatchAndRender({ kind: "chess_clear_selection" }),
+        },
+        backgammon: {
+          onSelectPoint: (point) =>
+            dispatchAndRender({ kind: "backgammon_select_point", point }),
+          onDragStep: (from, to) =>
+            dispatchAndRender({ kind: "backgammon_drag_step", from, to }),
+          onQuickStep: (point) =>
+            dispatchAndRender({ kind: "backgammon_quick_step", point }),
+          onClearSelection: () => dispatchAndRender({ kind: "backgammon_clear_selection" }),
+          onUndoStep: () => dispatchAndRender({ kind: "backgammon_undo_step" }),
+          onConfirmTurn: () => dispatchAndRender({ kind: "backgammon_confirm_turn" }),
         },
         pool: {
           onAim: (angle) => dispatchAndRender({ kind: "pool_set_aim", angle }),
@@ -1305,7 +1360,11 @@ async function bootstrap(): Promise<void> {
       target instanceof HTMLTextAreaElement ||
       (target instanceof HTMLInputElement && target.type !== "range");
 
-    if (mountedShell?.game === "checkers" || mountedShell?.game === "chess") {
+    if (
+      mountedShell?.game === "checkers" ||
+      mountedShell?.game === "chess" ||
+      mountedShell?.game === "backgammon"
+    ) {
       if (isNativeControl || target instanceof HTMLInputElement) {
         return;
       }
@@ -1877,7 +1936,9 @@ function updateGameShellInPlace(
     err.setAttribute("role", "alert");
     err.textContent =
       vm.lastError === "not_allowed" &&
-      (vm.screen.game === "checkers" || vm.screen.game === "chess")
+      (vm.screen.game === "checkers" ||
+        vm.screen.game === "chess" ||
+        vm.screen.game === "backgammon")
         ? s.drawDeclinedError
         : `Error: ${vm.lastError}`;
     shell.bannerHost.append(err);
@@ -1905,6 +1966,24 @@ function updateGameShellInPlace(
     const view = vm.screen.chess;
     shell.stage.syncChess(view);
     renderChessHud(
+      shell,
+      vm,
+      view,
+      vm.screen.mode,
+      s,
+      dispatch,
+      announce,
+      onlineTable,
+      checkersFullscreen,
+      onToggleCheckersFullscreen,
+    );
+    return;
+  }
+
+  if (vm.screen.game === "backgammon" && vm.screen.backgammon !== null) {
+    const view = vm.screen.backgammon;
+    shell.stage.syncBackgammon(view);
+    renderBackgammonHud(
       shell,
       vm,
       view,
@@ -2643,6 +2722,315 @@ function renderChessHud(
   shell.sideControlsHost.append(movesHeading, moveList, keysHint);
 }
 
+function renderBackgammonHud(
+  shell: MountedShell,
+  vm: ViewModel,
+  view: BackgammonView,
+  mode: LocalModeDto,
+  s: Strings,
+  dispatch: (input: UiInput) => void,
+  announce: (msg: string) => void,
+  onlineTable: TableSnapshotDto | null,
+  isFullscreen: boolean,
+  onToggleFullscreen: () => void,
+): void {
+  const st = view.state;
+  const isOnline = vm.sessionKind === "remote" && onlineTable !== null;
+  const isSpectator = vm.remoteRole === "spectator";
+  const mySeat: SeatDto | null =
+    vm.remoteRole === "seat1" ? "1" : vm.remoteRole === "seat2" ? "2" : null;
+  const isMyTurn = !isSpectator && (mySeat === null || mySeat === st.activeSeat);
+  const mySeatIdx: 0 | 1 | null = mySeat === "1" ? 0 : mySeat === "2" ? 1 : null;
+  const myRematchReady = isOnline && mySeatIdx !== null && onlineTable.ready[mySeatIdx] === true;
+
+  // 1. Banners (outcome, draw offer, blocked roll notice, inline dice + Undo/Confirm bar)
+  if (st.outcome !== null) {
+    const outcomeText = formatBackgammonOutcome(st.outcome, mode, s, onlineTable);
+    announce(outcomeText);
+    const banner = document.createElement("div");
+    banner.className = "outcome-banner";
+    const msg = document.createElement("span");
+    msg.textContent = outcomeText;
+    const actions = document.createElement("div");
+    actions.className = "control-row";
+    if (!isSpectator) {
+      actions.append(
+        makeButton(s.rematch, () => dispatch({ kind: "rematch" }), {
+          primary: !myRematchReady,
+          disabled: isOnline && myRematchReady,
+        }),
+      );
+    }
+    if (!isOnline) {
+      actions.append(makeButton(s.returnHome, () => dispatch({ kind: "return_home" })));
+    }
+    banner.append(msg, actions);
+    shell.bannerHost.append(banner);
+  } else if (st.drawOfferedBy !== null) {
+    if (isOnline && mySeat !== null && st.drawOfferedBy === mySeat) {
+      const banner = document.createElement("div");
+      banner.className = "notice-banner";
+      banner.textContent = s.drawOfferSent;
+      shell.bannerHost.append(banner);
+    } else if (!isSpectator) {
+      announce(s.drawOfferedPrompt);
+      const banner = document.createElement("div");
+      banner.className = "notice-banner";
+      banner.setAttribute("role", "status");
+      const msg = document.createElement("span");
+      msg.textContent = s.drawOfferedPrompt;
+      const actions = document.createElement("div");
+      actions.className = "control-row";
+      actions.append(
+        makeButton(s.acceptDraw, () => dispatch({ kind: "answer_draw", accept: true }), {
+          primary: true,
+        }),
+        makeButton(s.declineDraw, () => dispatch({ kind: "answer_draw", accept: false })),
+      );
+      banner.append(msg, actions);
+      shell.bannerHost.append(banner);
+    }
+  } else if (st.botThinking) {
+    const banner = document.createElement("div");
+    banner.className = "notice-banner";
+    banner.setAttribute("role", "status");
+    banner.textContent = s.botThinking;
+    shell.bannerHost.append(banner);
+  } else {
+    if (st.lastPassNote !== undefined && st.lastPassNote !== null && st.lastPassNote.length > 0) {
+      const note = document.createElement("div");
+      note.className = "notice-banner";
+      note.textContent = st.lastPassNote;
+      shell.bannerHost.append(note);
+    }
+
+    // Inline classic Turn Action Bar: Dice pills + Undo + Confirm Turn!
+    const turnBar = document.createElement("div");
+    turnBar.className = "bg-turn-bar";
+
+    const diceStrip = document.createElement("div");
+    diceStrip.className = "bg-dice-strip";
+    const diceLabel = document.createElement("span");
+    diceLabel.textContent = `${s.backgammonDice} (${formatBackgammonColorName(st.turn, s)}):`;
+    diceStrip.append(diceLabel);
+
+    const [d1, d2] = st.dice;
+    const allDice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
+    const remPool = [...view.remainingDice];
+    for (const face of allDice) {
+      const idx = remPool.indexOf(face);
+      let used = true;
+      if (idx >= 0) {
+        remPool.splice(idx, 1);
+        used = false;
+      }
+      const pill = document.createElement("span");
+      pill.className = `bg-die-pill ${st.turn}${used ? " used" : ""}`;
+      pill.textContent = String(face);
+      diceStrip.append(pill);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "bg-turn-actions";
+    if (isMyTurn) {
+      const undoBtn = makeButton(
+        s.backgammonUndoStep,
+        () => dispatch({ kind: "backgammon_undo_step" }),
+        { disabled: !view.canUndo },
+      );
+      const confirmBtn = makeButton(
+        s.backgammonConfirmTurn,
+        () => dispatch({ kind: "backgammon_confirm_turn" }),
+        { primary: view.canConfirm, disabled: !view.canConfirm },
+      );
+      actions.append(undoBtn, confirmBtn);
+    } else {
+      const waitHint = document.createElement("span");
+      waitHint.className = "player-sub";
+      waitHint.textContent = isSpectator ? s.spectatingBanner : s.opponentTurnBanner;
+      actions.append(waitHint);
+    }
+
+    turnBar.append(diceStrip, actions);
+    shell.bannerHost.append(turnBar);
+  }
+
+  // 2. Player Cards (Pip count, Bar, Borne-off, Clocks)
+  shell.playersHost.innerHTML = "";
+  const strip = document.createElement("div");
+  strip.className = "players-strip";
+  const seats: readonly (0 | 1)[] = [0, 1];
+  for (const idx of seats) {
+    const color = st.seatColors[idx] ?? (idx === 0 ? "white" : "black");
+    const colorIdx: 0 | 1 = color === "white" ? 0 : 1;
+    const isActive = st.outcome === null && st.activeSeat === (idx === 0 ? "1" : "2");
+    const card = document.createElement("div");
+    card.className = isActive ? "player-card active" : "player-card";
+
+    const meta = document.createElement("div");
+    meta.className = "player-meta";
+
+    const disc = document.createElement("span");
+    disc.className = `disc-badge chess-${color}`;
+    disc.setAttribute("aria-hidden", "true");
+
+    const textCol = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "player-name";
+    nameEl.textContent = `${isActive ? "▶ " : ""}${formatSeatName(idx, mode, s, onlineTable, "backgammon")} (${formatBackgammonColorName(color, s)})`;
+
+    const pips = view.previewPips[colorIdx] ?? 0;
+    const off = view.previewOff[colorIdx] ?? 0;
+    const bar = view.previewBar[colorIdx] ?? 0;
+    const subEl = document.createElement("div");
+    subEl.className = "player-sub";
+    subEl.textContent = `${s.backgammonPips}: ${pips} · ${s.backgammonBorneOff}: ${off}/15${bar > 0 ? ` · ${s.backgammonBar}: ${bar}` : ""}`;
+
+    textCol.append(nameEl, subEl);
+    meta.append(disc, textCol);
+    card.append(meta);
+
+    if (st.settings.clockMode !== "unlimited") {
+      const clockEl = document.createElement("div");
+      const ms =
+        st.settings.clockMode === "game"
+          ? st.clocksMs[idx]
+          : isActive
+            ? st.turnMsLeft
+            : st.settings.moveTimerSecs * 1000;
+      const urgent = isActive && ms <= 10_000;
+      clockEl.className = urgent ? "clock-readout urgent" : "clock-readout";
+      clockEl.textContent = formatClock(ms);
+      card.append(clockEl);
+    }
+
+    strip.append(card);
+  }
+  shell.playersHost.append(strip);
+
+  // 3. Side Panel Controls
+  shell.sideControlsHost.innerHTML = "";
+  const heading = document.createElement("h2");
+  heading.textContent = s.backgammonTitle;
+
+  const modeBox = document.createElement("div");
+  modeBox.className = "status-box";
+  modeBox.textContent = isOnline
+    ? `${s.onlineMatch} #${onlineTable.no} · ${onlineTable.settings.rated ? s.loungeRated : s.loungeUnrated}`
+    : `${s.modeLabel}: ${formatMode(mode, s, "backgammon")}`;
+
+  const displayRow = document.createElement("div");
+  displayRow.className = "control-row";
+  displayRow.append(
+    makeButton(s.flipBoard, () => dispatch({ kind: "backgammon_flip_board" }), {
+      active: view.flipped,
+    }),
+    makeButton(s.backgammonShowNumbers, () => dispatch({ kind: "backgammon_toggle_numbers" }), {
+      active: view.showPointNumbers,
+    }),
+    makeButton(
+      isFullscreen ? s.poolExitFullscreenBtn : s.poolFullscreenBtn,
+      onToggleFullscreen,
+      { active: isFullscreen },
+    ),
+  );
+
+  shell.sideControlsHost.append(heading, modeBox);
+
+  // Offline clock selector
+  if (!isOnline) {
+    const clockGroup = document.createElement("div");
+    clockGroup.className = "control-group";
+    const clockLabel = document.createElement("label");
+    clockLabel.htmlFor = "bg-clock-select";
+    clockLabel.textContent = s.clockPreset;
+
+    const select = document.createElement("select");
+    select.id = "bg-clock-select";
+    select.className = "classic-select";
+    const opts: readonly [string, string][] = [
+      ["unlimited", s.clockUnlimited],
+      ["move:30", s.clockMove30],
+      ["game:5", s.clockGame5],
+      ["game:10", s.clockGame10],
+    ];
+    const currentKey = clockKeyFor(st.settings);
+    for (const [val, text] of opts) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = text;
+      opt.selected = val === currentKey;
+      select.append(opt);
+    }
+    select.addEventListener("change", () => {
+      dispatch({ kind: "backgammon_set_clock", settings: settingsForClockKey(select.value) });
+    });
+    clockGroup.append(clockLabel, select);
+    shell.sideControlsHost.append(clockGroup);
+  }
+
+  shell.sideControlsHost.append(displayRow);
+
+  // Turn step controls in side panel too
+  if (!isSpectator && st.outcome === null && isMyTurn) {
+    const stepBtns = document.createElement("div");
+    stepBtns.className = "control-row";
+    stepBtns.append(
+      makeButton(s.backgammonUndoAll, () => dispatch({ kind: "backgammon_undo_all" }), {
+        disabled: !view.canUndo,
+      }),
+      makeButton(s.backgammonConfirmTurn, () => dispatch({ kind: "backgammon_confirm_turn" }), {
+        primary: view.canConfirm,
+        disabled: !view.canConfirm,
+      }),
+    );
+    shell.sideControlsHost.append(stepBtns);
+  }
+
+  // Match actions (Offer Draw / Resign / Rematch)
+  if (!isSpectator) {
+    const actionRow = document.createElement("div");
+    actionRow.className = "control-row";
+    const inProgress = st.outcome === null;
+    actionRow.append(
+      makeButton(s.offerDraw, () => dispatch({ kind: "offer_draw" }), {
+        disabled: !inProgress || st.drawOfferedBy !== null,
+      }),
+      makeButton(s.resign, () => dispatch({ kind: "resign" }), { disabled: !inProgress }),
+      makeButton(s.rematch, () => dispatch({ kind: "rematch" }), {
+        primary: !inProgress && !myRematchReady,
+        disabled: isOnline && (inProgress || myRematchReady),
+      }),
+    );
+    shell.sideControlsHost.append(actionRow);
+  }
+
+  // Move History
+  const movesHeading = document.createElement("h3");
+  movesHeading.textContent = s.moveListTitle;
+
+  const moveList = document.createElement("div");
+  moveList.className = "move-list";
+  moveList.setAttribute("role", "log");
+  if (st.moves.length === 0) {
+    moveList.textContent = s.backgammonNoMovesYet;
+  } else {
+    for (let i = 0; i < st.moves.length; i += 1) {
+      const row = document.createElement("div");
+      row.className = "move-row";
+      row.textContent = `${i + 1}. ${st.moves[i] ?? ""}`;
+      moveList.append(row);
+    }
+    moveList.scrollTop = moveList.scrollHeight;
+  }
+
+  const keysHint = document.createElement("p");
+  keysHint.className = "keys-hint";
+  keysHint.textContent = s.backgammonKeysHint;
+
+  shell.sideControlsHost.append(movesHeading, moveList, keysHint);
+}
+
 function renderHome(s: Strings, dispatch: (input: UiInput) => void): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "home-stack";
@@ -2695,6 +3083,13 @@ function renderHome(s: Strings, dispatch: (input: UiInput) => void): HTMLElement
   ]);
 
   addCard(s.chessTitle, s.chessDesc, "chess", [
+    { kind: "hotseat" },
+    { kind: "vs_bot", level: "easy" },
+    { kind: "vs_bot", level: "medium" },
+    { kind: "vs_bot", level: "hard" },
+  ]);
+
+  addCard(s.backgammonTitle, s.backgammonDesc, "backgammon", [
     { kind: "hotseat" },
     { kind: "vs_bot", level: "easy" },
     { kind: "vs_bot", level: "medium" },
