@@ -2027,7 +2027,11 @@ function renderPoolHud(
   const isSpectator = vm.remoteRole === "spectator";
   const mySeatIdx: 0 | 1 | null =
     vm.remoteRole === "seat1" ? 0 : vm.remoteRole === "seat2" ? 1 : null;
-  const myRematchReady = isOnline && mySeatIdx !== null && onlineTable.ready[mySeatIdx] === true;
+  const myRematchReady =
+    isOnline &&
+    onlineTable.phase === "over" &&
+    mySeatIdx !== null &&
+    onlineTable.ready[mySeatIdx] === true;
   const canAct = canActForSeat(vm.remoteRole, st.activeSeat);
 
   // Update spin dot & vertical power bar smoothly without recreating DOM nodes
@@ -2232,7 +2236,11 @@ function renderCheckersHud(
   const mySeat: SeatDto | null =
     vm.remoteRole === "seat1" ? "1" : vm.remoteRole === "seat2" ? "2" : null;
   const mySeatIdx: 0 | 1 | null = mySeat === "1" ? 0 : mySeat === "2" ? 1 : null;
-  const myRematchReady = isOnline && mySeatIdx !== null && onlineTable.ready[mySeatIdx] === true;
+  const myRematchReady =
+    isOnline &&
+    onlineTable.phase === "over" &&
+    mySeatIdx !== null &&
+    onlineTable.ready[mySeatIdx] === true;
   const canAct = canActForSeat(vm.remoteRole, st.activeSeat);
 
   if (st.outcome !== null) {
@@ -2475,7 +2483,11 @@ function renderChessHud(
   const mySeat: SeatDto | null =
     vm.remoteRole === "seat1" ? "1" : vm.remoteRole === "seat2" ? "2" : null;
   const mySeatIdx: 0 | 1 | null = mySeat === "1" ? 0 : mySeat === "2" ? 1 : null;
-  const myRematchReady = isOnline && mySeatIdx !== null && onlineTable.ready[mySeatIdx] === true;
+  const myRematchReady =
+    isOnline &&
+    onlineTable.phase === "over" &&
+    mySeatIdx !== null &&
+    onlineTable.ready[mySeatIdx] === true;
   const canAct = canActForSeat(vm.remoteRole, st.activeSeat);
 
   if (st.outcome !== null) {
@@ -2741,7 +2753,11 @@ function renderBackgammonHud(
     vm.remoteRole === "seat1" ? "1" : vm.remoteRole === "seat2" ? "2" : null;
   const isMyTurn = !isSpectator && (mySeat === null || mySeat === st.activeSeat);
   const mySeatIdx: 0 | 1 | null = mySeat === "1" ? 0 : mySeat === "2" ? 1 : null;
-  const myRematchReady = isOnline && mySeatIdx !== null && onlineTable.ready[mySeatIdx] === true;
+  const myRematchReady =
+    isOnline &&
+    onlineTable.phase === "over" &&
+    mySeatIdx !== null &&
+    onlineTable.ready[mySeatIdx] === true;
 
   // 1. Banners (outcome, draw offer, blocked roll notice, inline dice + Undo/Confirm bar)
   if (st.outcome !== null) {
@@ -2750,7 +2766,7 @@ function renderBackgammonHud(
     const banner = document.createElement("div");
     banner.className = "outcome-banner";
     const msg = document.createElement("span");
-    msg.textContent = outcomeText;
+    msg.textContent = myRematchReady ? `${outcomeText} · ${s.rematchWaiting}` : outcomeText;
     const actions = document.createElement("div");
     actions.className = "control-row";
     if (!isSpectator) {

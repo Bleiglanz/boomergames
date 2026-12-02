@@ -1642,6 +1642,9 @@ impl TableActor {
             }
         }
         self.broadcast_update();
+        self.broadcast_table_msg(&ServerMessage::RematchState {
+            ready: self.rematch_ready,
+        });
         self.emit_summary();
 
         let bot_level = self
@@ -2031,7 +2034,7 @@ impl TableActor {
                 self.seats[0].as_ref().map(|s| s.to_user_dto(self.phase)),
                 self.seats[1].as_ref().map(|s| s.to_user_dto(self.phase)),
             ],
-            ready: self.ready,
+            ready: self.wire_ready(),
             watchers: self.watcher_dtos(),
             phase: self.phase,
             chat: self.chat.iter().cloned().collect(),
@@ -2063,6 +2066,13 @@ impl TableActor {
         broadcast_msg(sinks.iter(), msg);
     }
 
+    const fn wire_ready(&self) -> [bool; 2] {
+        match self.phase {
+            TablePhaseDto::Over => self.rematch_ready,
+            TablePhaseDto::Waiting | TablePhaseDto::Playing => self.ready,
+        }
+    }
+
     fn broadcast_update(&self) {
         let msg = ServerMessage::TableUpdate(Box::new(TableUpdateDto {
             id: self.id.clone(),
@@ -2072,7 +2082,7 @@ impl TableActor {
                 self.seats[0].as_ref().map(|s| s.to_user_dto(self.phase)),
                 self.seats[1].as_ref().map(|s| s.to_user_dto(self.phase)),
             ],
-            ready: self.ready,
+            ready: self.wire_ready(),
             watchers: self.watcher_dtos(),
             phase: self.phase,
             voice: self.voice,

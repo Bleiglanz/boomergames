@@ -287,6 +287,14 @@ async fn rated_checkers_match_with_spectator_updates_elo_highscores_and_rematch(
 
     // Bob resigns -> Alice wins, Elo updates (1200 -> 1216 / 1184), High Score recorded, system chat posted!
     send_msg(&mut bob, &ClientMessage::Resign {}).await;
+    // Verify the post-match TableUpdate resets `ready` to `[false, false]` so Rematch is clickable for both seats.
+    let over_update = recv_until(&mut alice, |m| match m {
+        ServerMessage::TableUpdate(u) if u.phase == TablePhaseDto::Over => Some(u),
+        _ => None,
+    })
+    .await;
+    assert_eq!(over_update.ready, [false, false]);
+
     let over = recv_until(&mut alice, |m| match m {
         ServerMessage::GameOver(g) => Some(g),
         _ => None,
@@ -322,6 +330,13 @@ async fn rated_checkers_match_with_spectator_updates_elo_highscores_and_rematch(
 
     // Rematch swaps starting colors (Seat 2 becomes Black on Match 2).
     send_msg(&mut alice, &ClientMessage::Rematch {}).await;
+    let partial_rematch = recv_until(&mut bob, |m| match m {
+        ServerMessage::RematchState { ready } if ready[0] => Some(ready),
+        _ => None,
+    })
+    .await;
+    assert_eq!(partial_rematch, [true, false]);
+
     send_msg(&mut bob, &ClientMessage::Rematch {}).await;
     let rematch_snap = recv_until(&mut bob, |m| match m {
         ServerMessage::CheckersSnapshot { state }
