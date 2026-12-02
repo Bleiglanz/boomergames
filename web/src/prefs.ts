@@ -1,5 +1,6 @@
 export const THEME_IDS = [
   "classic",
+  "liquid_glass",
   "parlor",
   "midnight",
   "sepia",

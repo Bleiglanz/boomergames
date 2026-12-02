@@ -30,13 +30,21 @@ export function buildVoiceBar(voice: VoiceManager, initialStrings: Strings): Voi
     voice.toggleMicMute();
   });
 
+  const controlsRow = document.createElement("div");
+  controlsRow.className = "voice-bar-controls";
+  controlsRow.append(toggleBtn, muteBtn);
+
   const statusSpan = document.createElement("span");
   statusSpan.className = "voice-status-text";
 
+  const speakingSlot = document.createElement("div");
+  speakingSlot.className = "voice-speaking-slot";
+
   const speakingBadge = document.createElement("span");
   speakingBadge.className = "voice-speaking-badge";
+  speakingSlot.append(speakingBadge);
 
-  root.append(toggleBtn, muteBtn, statusSpan, speakingBadge);
+  root.append(controlsRow, statusSpan, speakingSlot);
 
   const sync = (nextStrings: Strings): void => {
     strings = nextStrings;
@@ -87,11 +95,26 @@ export function buildVoiceBar(voice: VoiceManager, initialStrings: Strings): Voi
       statusSpan.style.display = "none";
     }
 
-    if (st.phase === "connected" && (st.localSpeaking || st.remoteSpeaking)) {
-      speakingBadge.textContent = `🗣️ ${strings.voiceSpeaking}`;
-      speakingBadge.style.display = "inline-flex";
+    if (st.phase === "connected") {
+      speakingSlot.style.display = "flex";
+      const speakers: string[] = [];
+      if (st.localSpeaking) {
+        speakers.push(st.localName ?? "You");
+      }
+      if (st.remoteSpeaking) {
+        speakers.push(st.peerName ?? "Opponent");
+      }
+      if (speakers.length > 0) {
+        speakingBadge.textContent = `🗣️ ${speakers.join(" & ")} · ${strings.voiceSpeaking}`;
+        speakingBadge.classList.add("active");
+      } else {
+        speakingBadge.textContent = "\u00A0";
+        speakingBadge.classList.remove("active");
+      }
     } else {
-      speakingBadge.style.display = "none";
+      speakingSlot.style.display = "none";
+      speakingBadge.textContent = "\u00A0";
+      speakingBadge.classList.remove("active");
     }
   };
 

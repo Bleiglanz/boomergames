@@ -19,7 +19,7 @@ A classic 2000s Yahoo! Games–inspired browser game lounge featuring **8-Ball P
 
 Additional polish across the whole app:
 - **Bilingual UI**: English (`en`) and German (`de`).
-- **Themes & Accessibility**: 6 built-in themes (Classic 2000s, Billiard Parlor, Midnight Lounge, Warm Paper, Retro 98, and WCAG High Contrast), keyboard navigation, ARIA live announcements.
+- **Themes & Accessibility**: 7 built-in themes (Classic 2000s, Liquid Glass 2026, Billiard Parlor, Midnight Lounge, Warm Paper, Retro 98, and WCAG High Contrast), keyboard navigation, ARIA live announcements.
 - **Audio & 1-on-1 Table Voice Chat**: Procedural Web Audio acoustics with master volume slider, optional CC-BY 4.0 cool jazz lounge music, and strictly opt-in 1-on-1 WebRTC Table Voice Chat (`GET /api/voice/ice`, STUN by default or optional Cloudflare Calls TURN relay, with automatic jazz ducking while live).
 - **Chat, Claude AI Friend & KaTeX Math**: Ephemeral 24-hour lounge & table chat, optional per-chat Claude AI companion (configurable via SQL database in `/antonadmin` or read-only prompt file), and safe KaTeX math rendering across all chats (e.g. `$5 over 2$`).
 - **Public Feedback Board (`/improve`)**: Persistent PostgreSQL feedback, bug-report, and game-ideas chat where visitors and Claude participate live, reviewed in `/antonadmin`.

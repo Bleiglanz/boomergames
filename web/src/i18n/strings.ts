@@ -6,6 +6,7 @@ export interface Strings {
   readonly highContrast: string;
   readonly themeLabel: string;
   readonly themeClassic: string;
+  readonly themeLiquidGlass: string;
   readonly themeParlor: string;
   readonly themeMidnight: string;
   readonly themeSepia: string;
@@ -282,6 +283,7 @@ const EN: Strings = {
   highContrast: "High Contrast",
   themeLabel: "Theme",
   themeClassic: "🎨 Classic 2000s",
+  themeLiquidGlass: "🫧 Liquid Glass",
   themeParlor: "🎱 Billiard Parlor",
   themeMidnight: "🌙 Midnight Lounge",
   themeSepia: "📜 Warm Paper",
@@ -560,6 +562,7 @@ const DE: Strings = {
   highContrast: "Hoher Kontrast",
   themeLabel: "Design",
   themeClassic: "🎨 Klassisch 2000er",
+  themeLiquidGlass: "🫧 Liquid Glass",
   themeParlor: "🎱 Billard-Salon",
   themeMidnight: "🌙 Mitternachts-Lounge",
   themeSepia: "📜 Warmes Papier",

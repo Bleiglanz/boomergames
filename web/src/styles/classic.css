@@ -26,6 +26,34 @@
   font-size: 16px;
 }
 
+/* Liquid Glass (2026): spatial frosted glassmorphism, specular rims & aurora depth */
+[data-theme="liquid_glass"] {
+  --bg-page: #0a1020;
+  --bg-header: rgba(255, 255, 255, 0.11);
+  --bg-panel: rgba(255, 255, 255, 0.1);
+  --bg-card: rgba(255, 255, 255, 0.12);
+  --border-dark: rgba(255, 255, 255, 0.24);
+  --border-light: rgba(255, 255, 255, 0.48);
+  --text-main: #f4f8ff;
+  --text-muted: #c2d6f0;
+  --accent: #38bdf8;
+  --accent-text: #041322;
+  --btn-bg: rgba(255, 255, 255, 0.15);
+  --btn-hover: rgba(255, 255, 255, 0.26);
+  --warn-bg: rgba(251, 191, 36, 0.18);
+  --warn-border: rgba(252, 211, 77, 0.55);
+  --warn-text: #fef3c7;
+  --danger-bg: rgba(244, 63, 94, 0.2);
+  --danger-text: #ffe4e6;
+  --active-seat-bg: rgba(52, 211, 153, 0.18);
+  --active-seat-border: rgba(110, 231, 183, 0.65);
+  --chat-ai-bg: rgba(125, 211, 252, 0.16);
+  --chat-ai-border: rgba(125, 211, 252, 0.55);
+  --fs-card-bg: rgba(18, 28, 52, 0.58);
+  --fs-card-active-bg: rgba(16, 62, 54, 0.66);
+  --fs-widget-bg: rgba(18, 28, 52, 0.56);
+}
+
 /* Billiard Parlor: warm dark walnut, baize green & antique brass */
 [data-theme="parlor"] {
   --bg-page: #14221a;
@@ -1255,13 +1283,19 @@ body {
 
 .voice-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
+  flex-direction: column;
+  gap: 0.35rem;
   padding: 0.4rem 0.55rem;
   background: var(--bg-card);
   border: 1px solid var(--border-dark);
   font-size: 0.84rem;
+}
+
+.voice-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .voice-bar.voice-live {
@@ -1279,15 +1313,34 @@ body {
   font-size: 0.82rem;
 }
 
-.voice-speaking-badge {
-  display: inline-flex;
+/* Fixed-height reserved row while voice is connected so speaking transitions never jump layout. */
+.voice-speaking-slot {
+  display: flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.1rem 0.4rem;
+  height: 1.55rem;
+  min-height: 1.55rem;
+  max-height: 1.55rem;
+  overflow: hidden;
+}
+
+.voice-speaking-badge {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0.1rem 0.45rem;
   font-size: 0.76rem;
+  line-height: 1.25;
   font-weight: 700;
   background: var(--active-seat-bg);
   border: 1px solid var(--active-seat-border);
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+
+.voice-speaking-badge.active {
+  opacity: 1;
 }
 
 .google-signin-slot {
@@ -1781,4 +1834,253 @@ body {
   .improve-input-row {
     flex-direction: column;
   }
+}
+
+/* ==========================================================================
+   Liquid Glass (2026) — Spatial Frosted Glassmorphism & Specular Refraction
+   Strictly scoped to [data-theme="liquid_glass"] so classic themes stay pure.
+   ========================================================================== */
+
+[data-theme="liquid_glass"] body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI",
+    system-ui, sans-serif;
+  background-color: #070d1c;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 14% 12%, rgba(56, 189, 248, 0.34), transparent 62%),
+    radial-gradient(ellipse 62% 55% at 86% 18%, rgba(168, 85, 247, 0.3), transparent 60%),
+    radial-gradient(ellipse 58% 52% at 72% 84%, rgba(20, 184, 166, 0.28), transparent 62%),
+    radial-gradient(ellipse 52% 48% at 18% 82%, rgba(244, 114, 182, 0.2), transparent 60%),
+    linear-gradient(145deg, #070c1a 0%, #0d162c 48%, #091224 100%);
+  background-attachment: fixed;
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-theme="liquid_glass"] .top-bar {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 8px 32px rgba(3, 8, 22, 0.35);
+}
+
+[data-theme="liquid_glass"] .brand {
+  letter-spacing: -0.015em;
+  text-shadow: 0 2px 14px rgba(56, 189, 248, 0.35);
+}
+
+[data-theme="liquid_glass"] .footer-bar {
+  background: rgba(255, 255, 255, 0.07);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="liquid_glass"] .game-card,
+[data-theme="liquid_glass"] .improve-callout,
+[data-theme="liquid_glass"] .side-panel,
+[data-theme="liquid_glass"] .lounge-pane,
+[data-theme="liquid_glass"] .lounge-toolbar,
+[data-theme="liquid_glass"] .table-room-panel,
+[data-theme="liquid_glass"] .improve-page,
+[data-theme="liquid_glass"] .modal-dialog,
+[data-theme="liquid_glass"] .admin-card {
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.07) 55%,
+    rgba(255, 255, 255, 0.11) 100%
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(195%);
+  backdrop-filter: blur(26px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 42px rgba(2, 6, 20, 0.42);
+}
+
+[data-theme="liquid_glass"] .player-card,
+[data-theme="liquid_glass"] .table-row-card,
+[data-theme="liquid_glass"] .seat-card,
+[data-theme="liquid_glass"] .status-box,
+[data-theme="liquid_glass"] .voice-bar,
+[data-theme="liquid_glass"] .bg-turn-bar,
+[data-theme="liquid_glass"] .notice-banner,
+[data-theme="liquid_glass"] .outcome-banner,
+[data-theme="liquid_glass"] .error-banner,
+[data-theme="liquid_glass"] .move-list,
+[data-theme="liquid_glass"] .chat-log,
+[data-theme="liquid_glass"] .improve-chat-log,
+[data-theme="liquid_glass"] .roster-list {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 15px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 6px 20px rgba(3, 8, 22, 0.24);
+}
+
+[data-theme="liquid_glass"] .player-card.active,
+[data-theme="liquid_glass"] .voice-bar.voice-live {
+  background: linear-gradient(
+    145deg,
+    rgba(52, 211, 153, 0.26) 0%,
+    rgba(16, 185, 129, 0.11) 100%
+  );
+  border-color: rgba(110, 231, 183, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(209, 250, 229, 0.52),
+    0 0 22px rgba(52, 211, 153, 0.22);
+}
+
+[data-theme="liquid_glass"] .notice-banner,
+[data-theme="liquid_glass"] .outcome-banner {
+  background: linear-gradient(
+    145deg,
+    rgba(251, 191, 36, 0.24) 0%,
+    rgba(245, 158, 11, 0.1) 100%
+  );
+  border-color: rgba(253, 224, 71, 0.5);
+  color: #fef3c7;
+}
+
+[data-theme="liquid_glass"] .error-banner {
+  background: linear-gradient(
+    145deg,
+    rgba(244, 63, 94, 0.28) 0%,
+    rgba(190, 18, 60, 0.14) 100%
+  );
+  border-color: rgba(253, 164, 175, 0.55);
+  color: #ffe4e6;
+}
+
+[data-theme="liquid_glass"] .canvas-frame {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 18px 46px rgba(2, 6, 20, 0.52);
+}
+
+[data-theme="liquid_glass"] .classic-btn {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  color: #f4f8ff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 14px rgba(3, 8, 22, 0.26);
+  transition:
+    transform 120ms ease,
+    background 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+[data-theme="liquid_glass"] .classic-btn:hover:not(:disabled) {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.48);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 8px 22px rgba(14, 165, 233, 0.24);
+}
+
+[data-theme="liquid_glass"] .classic-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+[data-theme="liquid_glass"] .classic-btn.primary,
+[data-theme="liquid_glass"] .classic-btn.active-toggle {
+  background: linear-gradient(
+    145deg,
+    rgba(56, 189, 248, 0.82) 0%,
+    rgba(59, 130, 246, 0.72) 100%
+  );
+  border-color: rgba(186, 230, 253, 0.78);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(4, 16, 36, 0.35);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 8px 24px rgba(56, 189, 248, 0.38);
+}
+
+[data-theme="liquid_glass"] .classic-btn.primary:hover:not(:disabled),
+[data-theme="liquid_glass"] .classic-btn.active-toggle:hover:not(:disabled) {
+  background: linear-gradient(
+    145deg,
+    rgba(96, 205, 255, 0.9) 0%,
+    rgba(79, 148, 255, 0.82) 100%
+  );
+}
+
+[data-theme="liquid_glass"] .classic-select,
+[data-theme="liquid_glass"] .classic-input {
+  background: rgba(15, 25, 48, 0.56);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 12px;
+  color: #f4f8ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+[data-theme="liquid_glass"] .classic-select option {
+  background: #101b33;
+  color: #f4f8ff;
+}
+
+[data-theme="liquid_glass"] .classic-input::placeholder {
+  color: rgba(194, 214, 240, 0.68);
+}
+
+[data-theme="liquid_glass"] .chat-line.ai-msg {
+  background: rgba(56, 189, 248, 0.16);
+  border-left: 3px solid rgba(125, 211, 252, 0.78);
+  border-radius: 8px;
+}
+
+[data-theme="liquid_glass"] .voice-speaking-badge {
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.26);
+  border-color: rgba(110, 231, 183, 0.62);
+  color: #ecfdf5;
+}
+
+[data-theme="liquid_glass"] .clock-readout,
+[data-theme="liquid_glass"] .bg-die-pill {
+  border-radius: 10px;
+}
+
+[data-theme="liquid_glass"] .modal-backdrop {
+  background: rgba(4, 9, 22, 0.58);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }

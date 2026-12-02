@@ -26,6 +26,8 @@ export interface VoiceUiState {
   readonly phase: VoiceConnectionPhase;
   readonly localSpeaking: boolean;
   readonly remoteSpeaking: boolean;
+  readonly localName: string | null;
+  readonly peerName: string | null;
   readonly errorText: string | null;
 }
 
@@ -109,7 +111,7 @@ export class VoiceManager {
   }
 
   public getState(): VoiceUiState {
-    const { eligible, mySeatIdx, voiceFlags } = this.inspectTable();
+    const { eligible, mySeatIdx, localName, peerName, voiceFlags } = this.inspectTable();
     const myOptIn = mySeatIdx !== -1 && (voiceFlags[mySeatIdx] ?? false);
     const peerOptIn = mySeatIdx !== -1 && (voiceFlags[1 - mySeatIdx] ?? false);
 
@@ -137,6 +139,8 @@ export class VoiceManager {
       phase,
       localSpeaking: this.localSpeaking && !this.micMuted,
       remoteSpeaking: this.remoteSpeaking,
+      localName,
+      peerName,
       errorText: this.errorText,
     };
   }
@@ -199,6 +203,8 @@ export class VoiceManager {
     readonly eligible: boolean;
     readonly mySeatIdx: -1 | 0 | 1;
     readonly peerId: string | null;
+    readonly localName: string | null;
+    readonly peerName: string | null;
     readonly voiceFlags: readonly [boolean, boolean];
   } {
     const st = this.session.state;
@@ -210,6 +216,8 @@ export class VoiceManager {
         eligible: false,
         mySeatIdx: -1,
         peerId: null,
+        localName: null,
+        peerName: null,
         voiceFlags: [false, false],
       };
     }
@@ -219,12 +227,21 @@ export class VoiceManager {
     } else if (table.seats[1]?.id === me.id) {
       mySeatIdx = 1;
     }
+    const myOcc = mySeatIdx === -1 ? null : (table.seats[mySeatIdx] ?? null);
     const otherOcc = mySeatIdx === -1 ? null : (table.seats[1 - mySeatIdx] ?? null);
     const hasBot = Boolean(table.seats[0]?.bot) || Boolean(table.seats[1]?.bot);
     const eligible = mySeatIdx !== -1 && !hasBot;
     const peerId = otherOcc !== null && !otherOcc.bot ? otherOcc.id : null;
     const voiceFlags: readonly [boolean, boolean] = table.voice ?? [false, false];
-    return { tableId: table.id, eligible, mySeatIdx, peerId, voiceFlags };
+    return {
+      tableId: table.id,
+      eligible,
+      mySeatIdx,
+      peerId,
+      localName: myOcc?.name ?? me.name,
+      peerName: otherOcc !== null && !otherOcc.bot ? otherOcc.name : null,
+      voiceFlags,
+    };
   }
 
   private reconcileWithTable(): void {

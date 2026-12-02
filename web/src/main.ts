@@ -692,6 +692,8 @@ async function bootstrap(): Promise<void> {
     switch (theme) {
       case "classic":
         return s.themeClassic;
+      case "liquid_glass":
+        return s.themeLiquidGlass;
       case "parlor":
         return s.themeParlor;
       case "midnight":
