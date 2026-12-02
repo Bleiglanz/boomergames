@@ -25,7 +25,7 @@ interface KatexWindow extends Window {
   katex?: KatexGlobal;
 }
 
-interface ChatToken {
+export interface ChatToken {
   readonly kind: "text" | "math";
   readonly content: string;
   readonly displayMode: boolean;
@@ -67,7 +67,7 @@ function scheduleRerenderOnLoad(target: HTMLElement, text: string): void {
  * Normalizes casual `over` fraction shorthand inside math delimiters (e.g. `$5 over 2$` -> `5 \over 2`)
  * without touching already-escaped `\over`, `\overline`, `\overset`, or words like `cover`.
  */
-function normalizeMathExpr(expr: string): string {
+export function normalizeMathExpr(expr: string): string {
   return expr.replace(/(^|[^\\a-zA-Z])over(?![a-zA-Z])/g, "$1\\over");
 }
 
@@ -75,7 +75,7 @@ function isDigit(ch: string | undefined): boolean {
   return ch !== undefined && ch >= "0" && ch <= "9";
 }
 
-function tokenizeChatMath(input: string): ChatToken[] {
+export function tokenizeChatMath(input: string): ChatToken[] {
   const tokens: ChatToken[] = [];
   let textBuf = "";
   let i = 0;

@@ -8,6 +8,7 @@
     "predev": "npm run sync-stockfish",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
     "prebuild": "npm run sync-stockfish",
     "build": "vite build",
     "preview": "vite preview"

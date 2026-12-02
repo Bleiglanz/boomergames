@@ -37,7 +37,7 @@ impl AiFriend for StubClaudeAi {
     }
 }
 
-async fn spawn_improve_server() -> (String, Arc<TokenSigner>) {
+async fn spawn_improve_server() -> (String, Arc<TokenSigner>, Arc<MemoryRepos>, AppState) {
     let repos = Arc::new(MemoryRepos::new());
     let mailer = Arc::new(CaptureMailSender::default());
     let google = Arc::new(TestGoogleVerifier);
@@ -53,21 +53,21 @@ async fn spawn_improve_server() -> (String, Arc<TokenSigner>) {
         mailer,
         google,
     )
-    .with_admin_repo(repos)
+    .with_admin_repo(Arc::clone(&repos) as Arc<dyn boomer_server::ports::AdminRepo>)
     .with_ai_friend(Arc::new(StubClaudeAi));
 
-    let router = build_router(state);
+    let router = build_router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
-    (format!("http://{addr}"), signer)
+    (format!("http://{addr}"), signer, repos, state)
 }
 
 #[tokio::test]
 async fn improve_chat_persists_user_and_claude_replies_and_exposes_to_admin() {
-    let (base, signer) = spawn_improve_server().await;
+    let (base, signer, _, _) = spawn_improve_server().await;
     let client = reqwest::Client::new();
 
     // 1. Initially empty, Claude available.
@@ -172,4 +172,82 @@ async fn improve_chat_persists_user_and_claude_replies_and_exposes_to_admin() {
         .await
         .unwrap();
     assert_eq!(after_del["messages"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn improve_chat_enforces_rate_limit_auth_identity_mute_and_maintenance() {
+    use boomer_server::ports::UserRepo;
+    use chrono::{Duration as ChronoDuration, Utc};
+
+    let (base, signer, repos, state) = spawn_improve_server().await;
+    let client = reqwest::Client::new();
+
+    // 1. Per-author 2s rate limit blocks immediate duplicate guest post (429).
+    let first = client
+        .post(format!("{base}/api/improve/messages"))
+        .json(&serde_json::json!({ "name": "Spammer", "message": "First idea" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), reqwest::StatusCode::CREATED);
+
+    let second = client
+        .post(format!("{base}/api/improve/messages"))
+        .json(&serde_json::json!({ "name": "Spammer", "message": "Instant second post" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+
+    // 2. Signed-in user via Bearer token posts with verified display_name (ignoring spoofed guest name).
+    let (user, _) = repos
+        .find_or_create_by_email("alice@example.com", None, Some("AliceReal"))
+        .await
+        .unwrap();
+    let sess_tok = signer.sign_session(user.id, user.session_version).unwrap();
+
+    let authed_post = client
+        .post(format!("{base}/api/improve/messages"))
+        .bearer_auth(&sess_tok)
+        .json(&serde_json::json!({ "name": "SpoofedName", "message": "Love the 3D chess board!" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(authed_post.status(), reqwest::StatusCode::CREATED);
+    let authed_body: serde_json::Value = authed_post.json().await.unwrap();
+    assert_eq!(authed_body["message"]["authorName"], "AliceReal");
+
+    // 3. Muted registered user is rejected with 403 Forbidden.
+    repos
+        .set_mute(user.id, Some(Utc::now() + ChronoDuration::hours(1)))
+        .await
+        .unwrap();
+    let muted_post = client
+        .post(format!("{base}/api/improve/messages"))
+        .bearer_auth(&sess_tok)
+        .json(&serde_json::json!({ "message": "Should be blocked" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(muted_post.status(), reqwest::StatusCode::FORBIDDEN);
+
+    // 4. Maintenance mode returns 503 Service Unavailable on both GET and POST.
+    state.set_maintenance(true, Some("Scheduled upgrade"));
+    let maint_get = client
+        .get(format!("{base}/api/improve/messages"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(maint_get.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+    let maint_post = client
+        .post(format!("{base}/api/improve/messages"))
+        .json(&serde_json::json!({ "name": "Guest", "message": "Hi" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        maint_post.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE
+    );
 }

@@ -19,8 +19,10 @@ A classic 2000s Yahoo! Games–inspired browser game lounge featuring **8-Ball P
 Additional polish across the whole app:
 - **Bilingual UI**: English (`en`) and German (`de`).
 - **Themes & Accessibility**: 6 built-in themes (Classic 2000s, Billiard Parlor, Midnight Lounge, Warm Paper, Retro 98, and WCAG High Contrast), keyboard navigation, ARIA live announcements.
-- **Audio**: Procedural Web Audio acoustics with master volume slider + optional CC-BY 4.0 cool jazz lounge background music.
-- **Zero-cookie authentication (Online Lounge)**: Guest play out of the box, optional passwordless Email Magic Link (SMTP) and lazy-loaded Google Sign-In.
+- **Audio & 1-on-1 Table Voice Chat**: Procedural Web Audio acoustics with master volume slider, optional CC-BY 4.0 cool jazz lounge music, and strictly opt-in 1-on-1 WebRTC Table Voice Chat (`GET /api/voice/ice`, STUN by default or optional Cloudflare Calls TURN relay, with automatic jazz ducking while live).
+- **Chat, Claude AI Friend & KaTeX Math**: Ephemeral 24-hour lounge & table chat, optional per-chat Claude AI companion (configurable via SQL database in `/antonadmin` or read-only prompt file), and safe KaTeX math rendering across all chats (e.g. `$5 over 2$`).
+- **Public Feedback Board (`/improve`)**: Persistent PostgreSQL feedback, bug-report, and game-ideas chat where visitors and Claude participate live, reviewed in `/antonadmin`.
+- **Zero-cookie authentication & Admin Console (`/antonadmin`)**: Guest play out of the box, optional passwordless Email Magic Link (SMTP) and lazy-loaded Google Sign-In, plain-text `/privacy` & `/impressum` (`/about`), plus a strictly Google-gated `/antonadmin` console with Maintenance Mode, user/activity telemetry, broadcasts, moderation, and `/improve` moderation.
 
 ---
 
@@ -35,18 +37,18 @@ Boomergames/
 │   ├── boomer-protocol/   # Versioned JSON wire DTOs (ClientMessage / ServerMessage)
 │   ├── boomer-client/     # Transport-agnostic WASM state machine (offline LocalSessionAdapter & online BridgeTransport)
 │   └── boomer-server/     # Axum HTTP/WebSocket server, actor-per-room/table Tokio engine, Postgres & in-memory adapters
-├── migrations/            # Embedded sqlx PostgreSQL schema migrations
+├── migrations/            # Embedded sqlx PostgreSQL schema migrations (0001..0004)
 ├── web/                   # Thin TypeScript + Vite + Three.js renderer, Stockfish 19 Web Worker, Web Audio
 │   ├── public/audio/      # CC-BY 4.0 cool jazz MP3 tracks
 │   ├── public/stockfish/  # Auto-copied from node_modules/stockfish during npm dev/build (gitignored)
 │   └── src/
-│       ├── audio/         # Procedural sound synth + jazz music player
+│       ├── audio/         # Procedural sound synth, jazz music player & WebRTC VoiceManager
 │       ├── chess/         # Stockfish 19 Web Worker wrapper (UCI)
 │       ├── i18n/          # EN / DE string tables
 │       ├── online/        # WebSocket OnlineSession controller
 │       ├── render/        # Three.js StageRenderer + PoolScene, CheckersScene, ChessScene
-│       ├── styles/        # Classic 2000s lounge CSS + high-contrast theme
-│       └── ui/            # Online Lounge, Table Room, High Scores, Account & Profile UI
+│       ├── styles/        # Classic 2000s lounge CSS + 6 themes (incl. high-contrast)
+│       └── ui/            # Online Lounge, Table Room, Voice bar, KaTeX chat math, /improve board, /antonadmin console
 ├── Dockerfile             # Multi-stage distroless production image (~30 MB)
 ├── Makefile               # Common check, build, test, and determinism targets
 └── deploy.sh              # Release build + VM deploy helper
@@ -125,8 +127,8 @@ cargo test --workspace --release
 # 1,000-shot native vs. WASM 0-ULP Pool physics determinism check
 make determinism
 
-# Frontend TypeScript check & Vite bundle
-cd web && npm run typecheck && npm run build
+# Frontend TypeScript check, unit tests & Vite bundle
+cd web && npm run typecheck && npm test && npm run build
 ```
 
 ---

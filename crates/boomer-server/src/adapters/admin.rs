@@ -971,11 +971,12 @@ pub async fn admin_ai_reset_handler(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminAiPromptRequest {
-    /// Replacement UTF-8 system prompt text persisted into the configured prompt file.
+    /// Replacement UTF-8 system prompt text persisted into SQL `site_settings`
+    /// (empty string clears the database override and reverts to fallback/default).
     pub prompt: String,
 }
 
-/// `POST /antonadmin/api/ai/prompt` — writes an updated AI Friend system prompt to disk.
+/// `POST /antonadmin/api/ai/prompt` — persists an updated AI Friend system prompt in SQL `site_settings`.
 pub async fn admin_ai_prompt_handler(
     headers: HeaderMap,
     State(state): State<AppState>,

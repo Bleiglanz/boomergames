@@ -541,3 +541,107 @@ async fn always_open_house_bot_table_plays_via_worker_pool_and_stays_unrated() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rated_chess_scholars_mate_updates_elo_and_highscores() {
+    let srv = spawn_server().await;
+    let (mut white, white_id) =
+        connect_registered(&srv, "chess1@example.com", "chess-social-1").await;
+    let (mut black, black_id) =
+        connect_registered(&srv, "chess2@example.com", "chess-social-1").await;
+
+    send_msg(
+        &mut white,
+        &ClientMessage::TableCreate(TableSettingsDto {
+            rated: true,
+            ..TableSettingsDto::default()
+        }),
+    )
+    .await;
+    let table_id = recv_until(&mut white, |m| match m {
+        ServerMessage::TableSnapshot(s) => Some(s.id),
+        _ => None,
+    })
+    .await;
+
+    send_msg(
+        &mut black,
+        &ClientMessage::TableJoin {
+            table_id,
+            role: TableRoleDto::Player,
+        },
+    )
+    .await;
+    let _ = recv_until(&mut black, |m| match m {
+        ServerMessage::TableSnapshot(s) => Some(s),
+        _ => None,
+    })
+    .await;
+
+    send_msg(&mut white, &ClientMessage::Ready {}).await;
+    send_msg(&mut black, &ClientMessage::Ready {}).await;
+    let start_state = recv_until(&mut white, |m| match m {
+        ServerMessage::ChessSnapshot { state } if state.turn_number == 1 => Some(state),
+        _ => None,
+    })
+    .await;
+    assert_eq!(start_state.active_seat, SeatDto::One);
+
+    // Play Scholar's Mate (7 plies >= min activity threshold for High Scores):
+    // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7#
+    let moves = ["e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"];
+    for (idx, uci) in moves.iter().enumerate() {
+        let turn = u32::try_from(idx + 1).unwrap();
+        let active_ws = if idx % 2 == 0 { &mut white } else { &mut black };
+        send_msg(
+            active_ws,
+            &ClientMessage::ChessMove {
+                turn,
+                uci: (*uci).to_owned(),
+            },
+        )
+        .await;
+        let seen = recv_until(active_ws, |m| match m {
+            ServerMessage::ChessSnapshot { state } if state.moves.len() == idx + 1 => Some(state),
+            ServerMessage::Error { code, re } => {
+                panic!("move {idx} ({uci}) rejected with {code:?} (re={re})")
+            }
+            _ => None,
+        })
+        .await;
+        assert_eq!(seen.moves.len(), idx + 1);
+    }
+
+    let over = recv_until(&mut white, |m| match m {
+        ServerMessage::GameOver(g) => Some(g),
+        _ => None,
+    })
+    .await;
+    assert_eq!(over.winner, Some(SeatDto::One));
+    assert_eq!(over.reason, "checkmate");
+    assert_eq!(over.rating.len(), 2);
+    assert_eq!(over.rating[0].id, white_id);
+    assert_eq!(over.rating[0].new, 1216);
+    assert_eq!(over.rating[1].id, black_id);
+    assert_eq!(over.rating[1].new, 1184);
+    assert_eq!(over.wins.len(), 1);
+    assert_eq!(over.wins[0].wins, 1);
+
+    // High Scores for Chess reflect White's checkmate win.
+    send_msg(
+        &mut white,
+        &ClientMessage::HighscoresGet {
+            game: GameKindDto::Chess,
+            around: true,
+        },
+    )
+    .await;
+    let rows = recv_until(&mut white, |m| match m {
+        ServerMessage::Highscores { rows, .. } => Some(rows),
+        _ => None,
+    })
+    .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, white_id);
+    assert_eq!(rows[0].wins, 1);
+}

@@ -78,6 +78,7 @@ export function mountImprovePage(
   let loading = true;
   let sending = false;
   let aiThinking = false;
+  let offlineHost = false;
   let errorText: string | null = null;
   let lastRenderKey = "";
   let guestName = readStorage(IMPROVE_NAME_KEY) ?? "";
@@ -121,7 +122,10 @@ export function mountImprovePage(
     }
 
     if (sendBtnEl !== null) {
-      sendBtnEl.disabled = sending;
+      sendBtnEl.disabled = sending || offlineHost;
+    }
+    if (msgInputEl !== null) {
+      msgInputEl.disabled = offlineHost;
     }
 
     if (logEl === null) {
@@ -195,12 +199,26 @@ export function mountImprovePage(
         cache: "no-store",
       });
       if (!resp.ok) {
+        loading = false;
+        if (resp.status === 404 || resp.status === 405) {
+          offlineHost = true;
+          errorText = getStrings(lang).improveOfflineHost;
+        }
+        syncDynamic(false);
         return;
       }
       const data = (await resp.json()) as ImproveListResponse;
+      if (!Array.isArray(data.messages)) {
+        loading = false;
+        offlineHost = true;
+        errorText = getStrings(lang).improveOfflineHost;
+        syncDynamic(false);
+        return;
+      }
+      offlineHost = false;
       const prevCount = messages.length;
       aiAvailable = Boolean(data.aiAvailable);
-      messages = data.messages ?? [];
+      messages = data.messages;
       loading = false;
       if (aiThinking && messages.length > prevCount && messages[messages.length - 1]?.isAi) {
         aiThinking = false;

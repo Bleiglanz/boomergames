@@ -255,6 +255,7 @@ export interface Strings {
   readonly improveClaudeThinking: string;
   readonly improveRateLimitErr: string;
   readonly improveGenericErr: string;
+  readonly improveOfflineHost: string;
 }
 
 const EN: Strings = {
@@ -513,6 +514,8 @@ const EN: Strings = {
   improveClaudeThinking: "🤖 Claude is reading your message and writing a reply…",
   improveRateLimitErr: "Please wait a couple of seconds before posting again.",
   improveGenericErr: "Could not send message. Please try again.",
+  improveOfflineHost:
+    "The /improve feedback chat requires the live Boomergames server and is unavailable on this static offline host.",
 };
 
 const DE: Strings = {
@@ -771,6 +774,8 @@ const DE: Strings = {
   improveClaudeThinking: "🤖 Claude liest deinen Beitrag und schreibt eine Antwort…",
   improveRateLimitErr: "Bitte warte kurz (2 Sekunden) vor dem nächsten Beitrag.",
   improveGenericErr: "Beitrag konnte nicht gesendet werden. Bitte erneut versuchen.",
+  improveOfflineHost:
+    "Der /improve-Feedback-Chat benötigt den Live-Boomergames-Server und ist auf diesem statischen Offline-Host nicht verfügbar.",
 };
 
 export function getStrings(lang: string): Strings {

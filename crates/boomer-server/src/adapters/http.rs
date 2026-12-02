@@ -66,13 +66,16 @@ Boomergames is a 100% free, non-commercial 8-Ball Pool, Checkers, and Chess port
      lounge and games. You may change your nickname on every login.
    - Game statistics: Elo ratings, win counts, and recent match summaries.
 
-2. Ephemeral chat & optional Table Voice Chat:
+2. Ephemeral lounge/table chat, optional Table Voice Chat & /improve board:
    - Lounge and table chat messages are held in memory only and automatically
      deleted after 24 hours (or sooner when a table closes or the server restarts).
    - Optional 1-on-1 Table Voice Chat is strictly opt-in (off by default) and
      never recorded or stored. Audio streams via WebRTC directly between seated
      players (which may expose your IP address to your table opponent unless a
      TURN relay is configured).
+   - Messages you voluntarily post on the public /improve feedback & ideas chat
+     (optional display name, message text, and timestamp) are stored in
+     PostgreSQL so the creator can review bugs and feature ideas.
 
 3. Guest play:
    - Playing as a guest requires no email or account. Only an ephemeral guest
@@ -101,7 +104,7 @@ Dame- und Schach-Portal.
      (bei jedem Login aenderbar).
    - Spielstatistiken: Elo-Wertungen, Siege und letzte Partien.
 
-2. Fluechtiger Chat & optionaler Tisch-Sprachchat:
+2. Fluechtiger Chat, optionaler Tisch-Sprachchat & /improve-Board:
    - Nachrichten im Raum- und Tisch-Chat werden nur im Arbeitsspeicher gehalten
      und automatisch nach 24 Stunden geloescht (oder frueher beim Schliessen
      eines Tisches bzw. Neustart des Servers).
@@ -109,6 +112,9 @@ Dame- und Schach-Portal.
      (reines Opt-in) und wird niemals aufgezeichnet oder gespeichert. Audio wird
      per WebRTC direkt zwischen den beiden Spielern uebertragen (dabei kann die
      IP-Adresse fuer den Gegner sichtbar werden, sofern kein TURN-Relay aktiv ist).
+   - Beitraege, die du freiwillig im oeffentlichen /improve-Feedback-Chat postest
+     (optionaler Name, Nachricht und Zeitstempel), werden dauerhaft in PostgreSQL
+     gespeichert, damit der Betreiber Fehler und Ideen auswerten kann.
 
 3. Keine Cookies, keine Werbung, kein Tracking:
    - Boomergames setzt keine Cookies, zeigt keine Werbung, nutzt keine
@@ -156,8 +162,9 @@ Open Source (Gerne forken!):
   forken, eigene Ideen auszuprobieren oder eine eigene Instanz zu betreiben!
 ";
 
-/// Builds the complete `axum` [`Router`] exposing only the SPA, `/ws`, `/status`, `/privacy`,
-/// `/about`, and `/impressum`.
+/// Builds the complete `axum` [`Router`] exposing the SPA, `/ws`, `/status`, `/privacy`,
+/// `/about`, `/impressum`, `/api/voice/ice`, `/api/improve/messages`, `/api/telemetry/offline`,
+/// and the Google-gated `/antonadmin` console.
 pub fn build_router(state: AppState) -> Router {
     let static_root = PathBuf::from(&state.config.static_dir);
     let assets_dir = static_root.join("assets");
